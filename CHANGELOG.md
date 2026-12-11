@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- go.mod names `toolchain go1.27.5`. Go 1.27.5 corrects
+  [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038) in `encoding/json` and
+  [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051) in `net/http`. The
+  `toolchain` line applies only when this module is the main module, so a
+  consumer gets the correction from its own Go version, not from this release.
+
+### Security
+
+- The module requires `golang.org/x/net` v0.64.0. Before, it required v0.63.0,
+  which has [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051): IDNA
+  processing uses too much CPU on some labels. The SPF middleware converts the
+  domain of `HELO` and of `MAIL FROM` with that code, so a client controls the
+  input.
+
 ## [2.7.0] - 2026-11-25
 
 ### Security
