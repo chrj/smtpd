@@ -3,10 +3,14 @@ package smtptest
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
+	"os"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"golang.org/x/net/nettest"
 )
 
 // TestPipeListenerCloseReleasesAWaitingCall verifies that Close ends a call
@@ -135,4 +139,126 @@ func TestPipeListenerDialWithAnEndedContext(t *testing.T) {
 			t.Errorf("Accept took %d connections, want 0", n)
 		}
 	})
+}
+
+// TestPipeConn runs the conformance tests of golang.org/x/net/nettest for a
+// net.Conn on the two ends of a pipe.
+func TestPipeConn(t *testing.T) {
+	nettest.TestConn(t, func() (net.Conn, net.Conn, func(), error) {
+		a, b := newPipe()
+		stop := func() {
+			_ = a.Close()
+			_ = b.Close()
+		}
+		return a, b, stop, nil
+	})
+}
+
+// TestPipeConnWritesWithoutAReader covers the end of a TLS session: both ends
+// write a close_notify alert and close, and neither end reads. A pipe holds
+// both alerts, so neither write waits.
+func TestPipeConnWritesWithoutAReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := newPipe()
+
+		start := time.Now()
+
+		errs := make(chan error, 2)
+		for _, c := range []net.Conn{a, b} {
+			go func() {
+				_, err := c.Write([]byte("close_notify"))
+				errs <- errors.Join(err, c.Close())
+			}()
+		}
+
+		for range 2 {
+			if err := <-errs; err != nil {
+				t.Errorf("write and close: got %v, want nil", err)
+			}
+		}
+		if got := time.Since(start); got != 0 {
+			t.Errorf("write and close took %v, want no time", got)
+		}
+	})
+}
+
+// TestPipeConnAfterTheOtherEndCloses verifies that the reader gets what the
+// other end wrote before it closed, and then io.EOF. A write to an end that
+// closed returns no error, as the first write to a closed TCP socket does.
+func TestPipeConnAfterTheOtherEndCloses(t *testing.T) {
+	a, b := newPipe()
+
+	if _, err := a.Write([]byte("221 Bye")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	got, err := io.ReadAll(b)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if string(got) != "221 Bye" {
+		t.Errorf("read: got %q, want %q", got, "221 Bye")
+	}
+
+	if n, err := b.Write([]byte("QUIT\r\n")); n != 6 || err != nil {
+		t.Errorf("write to a closed end: got %d, %v, want 6, nil", n, err)
+	}
+}
+
+// TestPipeConnDeadlinesInABubble verifies that the fake clock of a synctest
+// bubble controls the deadlines. A read with no data and a write to a full
+// buffer both wait for exactly one hour, and the test takes no real time.
+func TestPipeConnDeadlinesInABubble(t *testing.T) {
+	tests := []struct {
+		name  string
+		block func(c net.Conn) (int, error)
+		wantN int
+	}{
+		{
+			name: "read with no data",
+			block: func(c net.Conn) (int, error) {
+				if err := c.SetReadDeadline(time.Now().Add(time.Hour)); err != nil {
+					return 0, err
+				}
+				return c.Read(make([]byte, 1))
+			},
+			wantN: 0,
+		},
+		{
+			name: "write to a full buffer",
+			block: func(c net.Conn) (int, error) {
+				if err := c.SetWriteDeadline(time.Now().Add(time.Hour)); err != nil {
+					return 0, err
+				}
+				return c.Write(make([]byte, pipeBufferSize+1))
+			},
+			wantN: pipeBufferSize,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a, b := newPipe()
+				defer func() { _ = a.Close() }()
+				defer func() { _ = b.Close() }()
+
+				start := time.Now()
+
+				n, err := tc.block(a)
+				if !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Errorf("error: got %v, want %v", err, os.ErrDeadlineExceeded)
+				}
+				if n != tc.wantN {
+					t.Errorf("bytes: got %d, want %d", n, tc.wantN)
+				}
+				if got := time.Since(start); got != time.Hour {
+					t.Errorf("returned after %v, want 1h0m0s", got)
+				}
+			})
+		})
+	}
 }
