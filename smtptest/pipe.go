@@ -1,0 +1,134 @@
+package smtptest
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"sync"
+
+	"github.com/chrj/smtpd/v2"
+)
+
+// NewPipeServer starts a server that accepts plain connections over an
+// in-memory pipe. The caller must call Close when the test is complete.
+//
+// See NewUnstartedPipeServer for the use of a pipe server.
+func NewPipeServer(h smtpd.Handler) *Server {
+	s := NewUnstartedPipeServer(h)
+	s.Start()
+	return s
+}
+
+// NewUnstartedPipeServer returns a server that accepts connections over an
+// in-memory pipe and gives the messages to h. Change Config, then call Start.
+//
+// Use a pipe server to test a timeout inside a testing/synctest bubble. A
+// pipe applies its deadlines in Go, so the fake clock of the bubble controls
+// them, and a test that waits for Config.ReadTimeout takes no real time. A
+// TCP deadline comes from the operating system, which keeps the real clock.
+//
+//	synctest.Test(t, func(t *testing.T) {
+//		srv := smtptest.NewUnstartedPipeServer(nil)
+//		srv.Config.ReadTimeout = time.Minute
+//		srv.Start()
+//		defer srv.Close()
+//
+//		c := srv.Dial()
+//		defer c.Close()
+//
+//		time.Sleep(2 * time.Minute)
+//		// The server closed the session, and no real time went by.
+//	})
+//
+// Make the server inside the bubble. A bubble controls only the channels and
+// the timers that were made inside it.
+//
+// Dial and DialContext open the connections. A pipe has no address, so Addr
+// is "pipe", and Host and Port stay empty and zero. A client library that
+// needs an address can take DialContext as its dialer. The server ignores the
+// address, so give the library any value, such as "localhost:25".
+//
+// A pipe carries no IP address. Peer.Addr is the address of the pipe, and
+// the server trusts the connection to send XCLIENT and a PROXY header, as it
+// trusts a unix socket.
+//
+// A pipe server serves plain SMTP only, and StartSTARTTLS and StartTLS
+// panic. A pipe has no buffer, so a write waits until the other side reads
+// it. At the end of a TLS session, both sides write a close_notify alert at
+// the same time, and each write waits for the other.
+func NewUnstartedPipeServer(h smtpd.Handler) *Server {
+	s := NewUnstartedServer(h)
+
+	// A pipe server does not use the TCP listener of NewUnstartedServer. An
+	// error from the close of an unused listener tells a test nothing.
+	_ = s.Listener.Close()
+	s.Listener = newPipeListener()
+
+	return s
+}
+
+// pipeListener is a net.Listener that keeps its connections in memory. Each
+// call to dial makes a net.Pipe. Accept returns one end of the pipe, and dial
+// returns the other end.
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newPipeListener() *pipeListener {
+	return &pipeListener{
+		conns:  make(chan net.Conn),
+		closed: make(chan struct{}),
+	}
+}
+
+// Accept waits for the next call to dial and returns the server end of its
+// pipe. It returns net.ErrClosed after Close.
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+// Close makes a waiting Accept and a waiting dial return. The connections
+// that Accept returned stay open. The second call and every call after it
+// does nothing.
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+// Addr returns the address of a pipe, with the network "pipe".
+func (l *pipeListener) Addr() net.Addr {
+	return pipeAddr{}
+}
+
+// dial makes a pipe and waits until Accept takes the server end of it. It
+// returns the client end.
+func (l *pipeListener) dial(ctx context.Context) (net.Conn, error) {
+	client, server := net.Pipe()
+
+	select {
+	case l.conns <- server:
+		return client, nil
+	case <-l.closed:
+		_ = client.Close()
+		_ = server.Close()
+		return nil, fmt.Errorf("smtptest: dial the pipe: the server is closed: %w", net.ErrClosed)
+	case <-ctx.Done():
+		_ = client.Close()
+		_ = server.Close()
+		return nil, fmt.Errorf("smtptest: dial the pipe: the server accepted no connection before the context ended: %w", ctx.Err())
+	}
+}
+
+// pipeAddr is the address of the listener. It has the network and the text of
+// the address that net.Pipe gives to each end of a pipe.
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
