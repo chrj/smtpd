@@ -216,3 +216,49 @@ func TestDialContextErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestPipeServerPipelining sends MAIL FROM and RCPT TO in two writes before it
+// reads a reply, as a client with PIPELINING can. The server writes the reply
+// to MAIL FROM while the client still writes RCPT TO. The pipe holds that
+// reply, so neither side waits for the other.
+func TestPipeServerPipelining(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := smtptest.NewPipeServer(nil)
+		defer srv.Close()
+
+		conn, err := srv.DialContext(t.Context(), "", "")
+		if err != nil {
+			t.Fatalf("DialContext: %v", err)
+		}
+		defer func() { _ = conn.Close() }()
+
+		tp := textproto.NewConn(conn)
+		if _, _, err := tp.ReadResponse(220); err != nil {
+			t.Fatalf("greeting: %v", err)
+		}
+		if err := tp.PrintfLine("EHLO localhost"); err != nil {
+			t.Fatalf("send EHLO: %v", err)
+		}
+		if _, _, err := tp.ReadResponse(250); err != nil {
+			t.Fatalf("reply to EHLO: %v", err)
+		}
+
+		start := time.Now()
+
+		commands := []string{"MAIL FROM:<sender@example.org>", "RCPT TO:<recipient@example.net>"}
+		for _, command := range commands {
+			if err := tp.PrintfLine("%s", command); err != nil {
+				t.Fatalf("send %s: %v", command, err)
+			}
+		}
+		for _, command := range commands {
+			if _, _, err := tp.ReadResponse(250); err != nil {
+				t.Errorf("reply to %s: %v", command, err)
+			}
+		}
+
+		if got := time.Since(start); got != 0 {
+			t.Errorf("the pipelined commands took %v of the fake clock, want no time", got)
+		}
+	})
+}
