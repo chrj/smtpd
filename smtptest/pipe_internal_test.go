@@ -1,11 +1,13 @@
 package smtptest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net"
 	"os"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -260,6 +262,46 @@ func TestPipeConnDeadlinesInABubble(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestPipeConnWritesDoNotMix runs two Writes at the same time, each larger
+// than the buffer. Each Write puts all of its data on the pipe before the
+// other starts, as on a TCP socket. Mixed data would break the frames of a
+// protocol.
+func TestPipeConnWritesDoNotMix(t *testing.T) {
+	const size = 3 * pipeBufferSize
+
+	first := bytes.Repeat([]byte("a"), size)
+	second := bytes.Repeat([]byte("b"), size)
+
+	for range 10 {
+		a, b := newPipe()
+
+		var wg sync.WaitGroup
+		for _, p := range [][]byte{first, second} {
+			wg.Go(func() {
+				if _, err := a.Write(p); err != nil {
+					t.Errorf("write: %v", err)
+				}
+			})
+		}
+
+		got := make([]byte, 2*size)
+		if _, err := io.ReadFull(b, got); err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		wg.Wait()
+
+		_ = a.Close()
+		_ = b.Close()
+
+		inOrder := bytes.Equal(got[:size], first) && bytes.Equal(got[size:], second)
+		reversed := bytes.Equal(got[:size], second) && bytes.Equal(got[size:], first)
+		if !inOrder && !reversed {
+			t.Fatalf("the data of the two writes mixed: the first %d bytes hold %d of %q",
+				size, bytes.Count(got[:size], []byte("a")), "a")
+		}
 	}
 }
 

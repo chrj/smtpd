@@ -32,6 +32,7 @@ func newPipe() (*pipeConn, *pipeConn) {
 		out:           toB,
 		readDeadline:  newPipeDeadline(),
 		writeDeadline: newPipeDeadline(),
+		writing:       make(chan struct{}, 1),
 		closed:        make(chan struct{}),
 	}
 	b := &pipeConn{
@@ -39,6 +40,7 @@ func newPipe() (*pipeConn, *pipeConn) {
 		out:           toA,
 		readDeadline:  newPipeDeadline(),
 		writeDeadline: newPipeDeadline(),
+		writing:       make(chan struct{}, 1),
 		closed:        make(chan struct{}),
 	}
 
@@ -55,6 +57,13 @@ type pipeConn struct {
 
 	readDeadline  *pipeDeadline
 	writeDeadline *pipeDeadline
+
+	// writing holds a token while a Write runs. A Write keeps it for all of
+	// p, so that the data of two Writes does not mix, as on a TCP socket.
+	// It is a channel and not a mutex, because a synctest bubble does not
+	// count a goroutine that waits for a mutex as blocked. A Write that
+	// waits for the token also stops at its deadline and at Close.
+	writing chan struct{}
 
 	once   sync.Once
 	closed chan struct{}
@@ -83,8 +92,17 @@ func (c *pipeConn) Read(p []byte) (int, error) {
 }
 
 // Write puts p in the buffer of the other end. It waits while the buffer is
-// full.
+// full, and while another Write runs.
 func (c *pipeConn) Write(p []byte) (int, error) {
+	select {
+	case c.writing <- struct{}{}:
+	case <-c.writeDeadline.expired():
+		return 0, os.ErrDeadlineExceeded
+	case <-c.closed:
+		return 0, net.ErrClosed
+	}
+	defer func() { <-c.writing }()
+
 	written := 0
 	for {
 		if err := c.check(c.writeDeadline); err != nil {
