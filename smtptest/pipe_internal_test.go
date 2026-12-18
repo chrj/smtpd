@@ -262,3 +262,20 @@ func TestPipeConnDeadlinesInABubble(t *testing.T) {
 		})
 	}
 }
+
+// TestPipeBufferRefusesAWriteAfterTheWriterClosed covers a Write that passed
+// its check before Close of the same end. The reader can have read io.EOF
+// already, so no data must arrive after it.
+func TestPipeBufferRefusesAWriteAfterTheWriterClosed(t *testing.T) {
+	b := newPipeBuffer()
+	b.closeWriter()
+
+	n, _, err := b.write([]byte("late"))
+	if n != 0 || !errors.Is(err, net.ErrClosed) {
+		t.Errorf("write after closeWriter: got %d, %v, want 0 and an error that wraps %v", n, err, net.ErrClosed)
+	}
+
+	if _, _, err := b.read(make([]byte, 4)); !errors.Is(err, io.EOF) {
+		t.Errorf("read after closeWriter: got %v, want %v", err, io.EOF)
+	}
+}

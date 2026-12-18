@@ -91,8 +91,11 @@ func (c *pipeConn) Write(p []byte) (int, error) {
 			return written, err
 		}
 
-		n, changed := c.out.write(p[written:])
+		n, changed, err := c.out.write(p[written:])
 		written += n
+		if err != nil {
+			return written, err
+		}
 		if written == len(p) {
 			return written, nil
 		}
@@ -213,22 +216,29 @@ func (b *pipeBuffer) read(p []byte) (int, <-chan struct{}, error) {
 
 // write moves as much of p into the buffer as fits. When nothing fits, it
 // returns the channel to wait on.
-func (b *pipeBuffer) write(p []byte) (int, <-chan struct{}) {
+//
+// It returns net.ErrClosed after the writing end closed. A Write can pass its
+// check just before Close of its end, and the reader can have read io.EOF
+// already, so no data must come after that.
+func (b *pipeBuffer) write(p []byte) (int, <-chan struct{}, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	if b.writerClosed {
+		return 0, nil, net.ErrClosed
+	}
 	if b.readerClosed {
-		return len(p), nil
+		return len(p), nil, nil
 	}
 
 	n := min(len(p), pipeBufferSize-b.data.Len())
 	if n == 0 {
-		return 0, b.changed
+		return 0, b.changed, nil
 	}
 
 	b.data.Write(p[:n])
 	b.signal()
-	return n, nil
+	return n, nil, nil
 }
 
 // closeReader discards the data, and every write after it.
