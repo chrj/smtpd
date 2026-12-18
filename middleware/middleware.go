@@ -80,10 +80,11 @@ func CheckDataPreflight(c DataCheck) smtpd.Middleware {
 	}
 }
 
-// CheckData returns a Middleware that runs c after the DATA payload has been
-// received, as a pre-deliver stage. Returning an error rejects the message
-// and prevents Server.Handler (and any later middleware CheckData stages)
-// from running.
+// CheckData returns a Middleware that runs c as a Handler stage, before
+// Server.Handler. The stage starts when the message starts to arrive, and
+// env.Data gives the message as it arrives. A check that reads env.Data to
+// the end therefore waits for the whole message. An error refuses the
+// message, and the Handler stages after it and Server.Handler do not run.
 func CheckData(c DataCheck) smtpd.Middleware {
 	return smtpd.Middleware{
 		Handler: func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
