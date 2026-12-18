@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.7.1] - 2026-12-18
+
 ### Changed
 
 - go.mod names `toolchain go1.27.5`. Go 1.27.5 corrects
@@ -17,11 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- The module requires `golang.org/x/net` v0.64.0. Before, it required v0.63.0,
+- The module requires `golang.org/x/net` v0.64.0. Before, it required v0.62.0,
   which has [GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051): IDNA
   processing uses too much CPU on some labels. The SPF middleware converts the
   domain of `HELO` and of `MAIL FROM` with that code, so a client controls the
-  input.
+  input. With it, `golang.org/x/text` moves from v0.43.0 to v0.44.0.
 
 ## [2.7.0] - 2026-11-25
 
@@ -1025,7 +1027,8 @@ walkthrough.
 - `Peer.Password` — the password is still passed to the `Authenticate` hook but
   is no longer stored on `Peer`.
 
-[Unreleased]: https://github.com/chrj/smtpd/compare/v2.7.0...main
+[Unreleased]: https://github.com/chrj/smtpd/compare/v2.7.1...main
+[2.7.1]: https://github.com/chrj/smtpd/releases/tag/v2.7.1
 [2.7.0]: https://github.com/chrj/smtpd/releases/tag/v2.7.0
 [2.6.0]: https://github.com/chrj/smtpd/releases/tag/v2.6.0
 [2.5.1]: https://github.com/chrj/smtpd/releases/tag/v2.5.1
