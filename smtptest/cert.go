@@ -25,8 +25,12 @@ import (
 var localhostCert = sync.OnceValue(newLocalhostCert)
 
 // newLocalhostCert creates a self-signed certificate for the loopback
-// interface. It is valid from one hour in the past until 24 hours in the
-// future.
+// interface.
+//
+// The validity window covers the year 2000, where a testing/synctest bubble
+// starts its clock, and it also covers the real time. Every server in the
+// binary shares the certificate, inside a bubble and outside of one, so a
+// window that starts at the time of the first call fails in the other place.
 func newLocalhostCert() tls.Certificate {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -41,8 +45,8 @@ func newLocalhostCert() tls.Certificate {
 	template := &x509.Certificate{
 		SerialNumber:          serial,
 		Subject:               pkix.Name{Organization: []string{"smtptest"}, CommonName: "localhost"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(24 * time.Hour),
+		NotBefore:             time.Date(1999, time.January, 1, 0, 0, 0, 0, time.UTC),
+		NotAfter:              time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC),
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		DNSNames:              []string{"localhost"},
