@@ -94,6 +94,12 @@ func (c *pipeConn) Read(p []byte) (int, error) {
 // Write puts p in the buffer of the other end. It waits while the buffer is
 // full, and while another Write runs.
 func (c *pipeConn) Write(p []byte) (int, error) {
+	// The select below takes a ready case at random. The check comes first,
+	// so that an end that closed reports the close, as Read does.
+	if err := c.check(c.writeDeadline); err != nil {
+		return 0, err
+	}
+
 	select {
 	case c.writing <- struct{}{}:
 	case <-c.writeDeadline.expired():

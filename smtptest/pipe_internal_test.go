@@ -321,3 +321,49 @@ func TestPipeBufferRefusesAWriteAfterTheWriterClosed(t *testing.T) {
 		t.Errorf("read after closeWriter: got %v, want %v", err, io.EOF)
 	}
 }
+
+// TestPipeConnReportsTheCloseFirst covers a call on an end that closed after
+// its deadline passed. The call returns net.ErrClosed every time, and not
+// os.ErrDeadlineExceeded. A select takes a ready case at random, so one call
+// is not enough to show it.
+func TestPipeConnReportsTheCloseFirst(t *testing.T) {
+	tests := []struct {
+		name string
+		call func(c net.Conn) error
+	}{
+		{
+			name: "Read",
+			call: func(c net.Conn) error {
+				_, err := c.Read(make([]byte, 1))
+				return err
+			},
+		},
+		{
+			name: "Write",
+			call: func(c net.Conn) error {
+				_, err := c.Write([]byte("x"))
+				return err
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := newPipe()
+			defer func() { _ = b.Close() }()
+
+			if err := a.SetDeadline(time.Now().Add(-time.Second)); err != nil {
+				t.Fatalf("SetDeadline: %v", err)
+			}
+			if err := a.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+
+			for i := range 100 {
+				if err := tc.call(a); !errors.Is(err, net.ErrClosed) {
+					t.Fatalf("%s %d: got %v, want an error that wraps %v", tc.name, i+1, err, net.ErrClosed)
+				}
+			}
+		})
+	}
+}
