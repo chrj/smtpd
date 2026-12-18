@@ -1480,8 +1480,9 @@ defer srv.Close()
 
 ### Pipe server
 
-`NewPipeServer` and `NewUnstartedPipeServer` run the server over an in-memory
-pipe in place of TCP. Use a pipe server to test a timeout inside a
+`NewPipeServer`, `NewPipeSTARTTLSServer`, `NewPipeTLSServer` and
+`NewUnstartedPipeServer` run the server over an in-memory pipe in place of
+TCP. Use a pipe server to test a timeout inside a
 `testing/synctest` bubble. A pipe applies its deadlines in Go, so the fake
 clock of the bubble controls them. A TCP deadline comes from the operating
 system, which keeps the real clock.
@@ -1511,9 +1512,9 @@ A pipe server differs from a TCP server in these ways:
 * `Peer.Addr` is the address of the pipe and carries no IP address. The
   server trusts the connection to send XCLIENT and a PROXY header, as it
   trusts a unix socket.
-* It serves plain SMTP only. `StartSTARTTLS` and `StartTLS` panic. A pipe
-  has no buffer, so at the end of a TLS session the two `close_notify`
-  alerts wait for each other.
+* Each direction of a pipe holds 64 KiB. A write waits while that buffer is
+  full, as a write to a TCP socket does. A write after the other end closed
+  returns no error, and the data is lost.
 
 ### A listener of your own
 

@@ -2,8 +2,8 @@
 // smtpd.Server on the loopback interface, so a test can drive an SMTP client
 // end to end: over a plain connection, over STARTTLS, or over implicit TLS.
 //
-// A pipe server runs the same server for plain SMTP over an in-memory pipe in
-// place of TCP. Use it to test a timeout inside a testing/synctest bubble.
+// A pipe server runs the same server over an in-memory pipe in place of TCP.
+// Use it to test a timeout inside a testing/synctest bubble.
 //
 // The package follows net/http/httptest. A Server starts on a port that the
 // system chooses, and it presents a self-signed certificate for "localhost"
@@ -152,9 +152,8 @@ func (s *Server) Start() {
 }
 
 // StartSTARTTLS serves plain SMTP on the listener and advertises STARTTLS in
-// the reply to EHLO. It panics on a pipe server.
+// the reply to EHLO.
 func (s *Server) StartSTARTTLS() {
-	s.refusePipe("StartSTARTTLS")
 	s.Config.TLSConfig = s.tlsConfig()
 	s.transport = starttls
 	s.serve(s.Listener)
@@ -164,9 +163,8 @@ func (s *Server) StartSTARTTLS() {
 // greeting. This is the SMTPS deployment on port 465.
 //
 // The server does not advertise STARTTLS on such a connection, because it is
-// already secure. StartTLS panics on a pipe server.
+// already secure.
 func (s *Server) StartTLS() {
-	s.refusePipe("StartTLS")
 	s.Config.TLSConfig = s.tlsConfig()
 	s.transport = implicitTLS
 	s.serve(tls.NewListener(s.Listener, s.Config.TLSConfig))
@@ -404,16 +402,6 @@ func (s *Server) ClientTLSConfig() *tls.Config {
 		RootCAs:    pool,
 		ServerName: name,
 		MinVersion: tls.VersionTLS12,
-	}
-}
-
-// refusePipe panics on a pipe server. A TLS session over a pipe cannot close
-// cleanly. Both sides write a close_notify alert at the same time, and a pipe
-// has no buffer, so each write waits for the other.
-func (s *Server) refusePipe(method string) {
-	if _, ok := s.Listener.(*pipeListener); ok {
-		panic(fmt.Sprintf("smtptest: %s on a pipe server: a pipe server serves plain SMTP only, so call Start, "+
-			"or use NewUnstartedServer for TLS", method))
 	}
 }
 

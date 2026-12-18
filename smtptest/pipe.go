@@ -19,8 +19,27 @@ func NewPipeServer(h smtpd.Handler) *Server {
 	return s
 }
 
+// NewPipeSTARTTLSServer starts a server that accepts plain connections over
+// an in-memory pipe and advertises STARTTLS. The caller must call Close when
+// the test is complete.
+func NewPipeSTARTTLSServer(h smtpd.Handler) *Server {
+	s := NewUnstartedPipeServer(h)
+	s.StartSTARTTLS()
+	return s
+}
+
+// NewPipeTLSServer starts a server that expects TLS from the first byte of a
+// connection over an in-memory pipe. The caller must call Close when the test
+// is complete.
+func NewPipeTLSServer(h smtpd.Handler) *Server {
+	s := NewUnstartedPipeServer(h)
+	s.StartTLS()
+	return s
+}
+
 // NewUnstartedPipeServer returns a server that accepts connections over an
-// in-memory pipe and gives the messages to h. Change Config, then call Start.
+// in-memory pipe and gives the messages to h. Change Config and TLS, then
+// call one of the Start methods.
 //
 // Use a pipe server to test a timeout inside a testing/synctest bubble. A
 // pipe applies its deadlines in Go, so the fake clock of the bubble controls
@@ -52,17 +71,16 @@ func NewPipeServer(h smtpd.Handler) *Server {
 // the server trusts the connection to send XCLIENT and a PROXY header, as it
 // trusts a unix socket.
 //
-// A pipe server serves plain SMTP only, and StartSTARTTLS and StartTLS
-// panic. A pipe has no buffer, so a write waits until the other side reads
-// it. At the end of a TLS session, both sides write a close_notify alert at
-// the same time, and each write waits for the other.
+// Each direction of a pipe holds 64 KiB, and a write waits while that buffer
+// is full, as a write to a TCP socket does. A write after the other end
+// closed returns no error, and the data is lost.
 func NewUnstartedPipeServer(h smtpd.Handler) *Server {
 	return newServer(newPipeListener(), h)
 }
 
 // pipeListener is a net.Listener that keeps its connections in memory. Each
-// call to dial makes a net.Pipe. Accept returns one end of the pipe, and dial
-// returns the other end.
+// call to dial makes a pipe with newPipe. Accept returns one end of the pipe,
+// and dial returns the other end.
 type pipeListener struct {
 	conns  chan net.Conn
 	closed chan struct{}
@@ -110,7 +128,7 @@ func (l *pipeListener) dial(ctx context.Context) (net.Conn, error) {
 		return nil, err
 	}
 
-	client, server := net.Pipe()
+	client, server := newPipe()
 
 	select {
 	case l.conns <- server:
@@ -139,8 +157,7 @@ func (l *pipeListener) dialErr(ctx context.Context) error {
 	return nil
 }
 
-// pipeAddr is the address of the listener. It has the network and the text of
-// the address that net.Pipe gives to each end of a pipe.
+// pipeAddr is the address of the listener and of both ends of a pipe.
 type pipeAddr struct{}
 
 func (pipeAddr) Network() string { return "pipe" }

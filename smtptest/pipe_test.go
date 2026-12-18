@@ -16,76 +16,57 @@ import (
 	"github.com/chrj/smtpd/v2/smtptest"
 )
 
-// TestPipeServerDelivery sends a message to a pipe server inside a synctest
-// bubble.
+// TestPipeServerDelivery sends a message over each transport of a pipe server
+// inside a synctest bubble. The TLS cases verify the certificate of the server
+// at the clock of the bubble, which starts in the year 2000, and they close
+// the TLS session with QUIT and no error.
 func TestPipeServerDelivery(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		rec := &smtptest.Recorder{}
-		srv := smtptest.NewPipeServer(rec.Handler)
-		defer srv.Close()
-
-		deliver(t, srv.Dial())
-
-		messages := rec.Messages()
-		if len(messages) != 1 {
-			t.Fatalf("messages: got %d, want 1", len(messages))
-		}
-
-		m := messages[0]
-		if m.Sender != "sender@example.org" {
-			t.Errorf("Sender: got %q, want %q", m.Sender, "sender@example.org")
-		}
-		if got := strings.Join(m.Recipients, ","); got != "recipient@example.net" {
-			t.Errorf("Recipients: got %q, want %q", got, "recipient@example.net")
-		}
-		if got := m.Peer.Addr.Network(); got != "pipe" {
-			t.Errorf("Peer.Addr network: got %q, want %q", got, "pipe")
-		}
-	})
-}
-
-// TestPipeServerRefusesTLS verifies that a pipe server panics on a TLS start.
-// A TLS session over a pipe cannot close, so a server that started would fail
-// the test later, with no reason given.
-func TestPipeServerRefusesTLS(t *testing.T) {
 	tests := []struct {
-		name  string
-		start func(*smtptest.Server)
-		want  string
+		name    string
+		start   func(smtpd.Handler) *smtptest.Server
+		wantTLS bool
 	}{
-		{
-			name:  "StartSTARTTLS",
-			start: (*smtptest.Server).StartSTARTTLS,
-			want: "smtptest: StartSTARTTLS on a pipe server: a pipe server serves plain SMTP only, " +
-				"so call Start, or use NewUnstartedServer for TLS",
-		},
-		{
-			name:  "StartTLS",
-			start: (*smtptest.Server).StartTLS,
-			want: "smtptest: StartTLS on a pipe server: a pipe server serves plain SMTP only, " +
-				"so call Start, or use NewUnstartedServer for TLS",
-		},
+		{name: "plain", start: smtptest.NewPipeServer, wantTLS: false},
+		{name: "STARTTLS", start: smtptest.NewPipeSTARTTLSServer, wantTLS: true},
+		{name: "implicit TLS", start: smtptest.NewPipeTLSServer, wantTLS: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			srv := smtptest.NewUnstartedPipeServer(nil)
-			defer srv.Close()
+			synctest.Test(t, func(t *testing.T) {
+				rec := &smtptest.Recorder{}
+				srv := tt.start(rec.Handler)
+				defer srv.Close()
 
-			if got := startPanic(srv, tt.start); got != tt.want {
-				t.Errorf("panic: got %v, want %q", got, tt.want)
-			}
+				start := time.Now()
+
+				deliver(t, srv.Dial())
+
+				if got := time.Since(start); got != 0 {
+					t.Errorf("the session took %v of the fake clock, want no time", got)
+				}
+
+				messages := rec.Messages()
+				if len(messages) != 1 {
+					t.Fatalf("messages: got %d, want 1", len(messages))
+				}
+
+				m := messages[0]
+				if m.Sender != "sender@example.org" {
+					t.Errorf("Sender: got %q, want %q", m.Sender, "sender@example.org")
+				}
+				if got := strings.Join(m.Recipients, ","); got != "recipient@example.net" {
+					t.Errorf("Recipients: got %q, want %q", got, "recipient@example.net")
+				}
+				if got := m.Peer.TLS != nil; got != tt.wantTLS {
+					t.Errorf("Peer.TLS set: got %v, want %v", got, tt.wantTLS)
+				}
+				if got := m.Peer.Addr.Network(); got != "pipe" {
+					t.Errorf("Peer.Addr network: got %q, want %q", got, "pipe")
+				}
+			})
 		})
 	}
-}
-
-// startPanic returns the panic value of start, or nil when start did not
-// panic.
-func startPanic(srv *smtptest.Server, start func(*smtptest.Server)) (value any) {
-	defer func() { value = recover() }()
-
-	start(srv)
-	return nil
 }
 
 // TestPipeServerAddr verifies that a pipe server gives no TCP address.
@@ -148,7 +129,9 @@ func TestDialContextGivesARawConnection(t *testing.T) {
 		{name: "TCP plain", start: smtptest.NewServer},
 		{name: "TCP STARTTLS", start: smtptest.NewSTARTTLSServer},
 		{name: "TCP implicit TLS", start: smtptest.NewTLSServer, tls: true},
-		{name: "pipe", start: smtptest.NewPipeServer},
+		{name: "pipe plain", start: smtptest.NewPipeServer},
+		{name: "pipe STARTTLS", start: smtptest.NewPipeSTARTTLSServer},
+		{name: "pipe implicit TLS", start: smtptest.NewPipeTLSServer, tls: true},
 	}
 
 	for _, tt := range tests {
@@ -232,4 +215,50 @@ func TestDialContextErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestPipeServerPipelining sends MAIL FROM and RCPT TO in two writes before it
+// reads a reply, as a client with PIPELINING can. The server writes the reply
+// to MAIL FROM while the client still writes RCPT TO. The pipe holds that
+// reply, so neither side waits for the other.
+func TestPipeServerPipelining(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := smtptest.NewPipeServer(nil)
+		defer srv.Close()
+
+		conn, err := srv.DialContext(t.Context(), "", "")
+		if err != nil {
+			t.Fatalf("DialContext: %v", err)
+		}
+		defer func() { _ = conn.Close() }()
+
+		tp := textproto.NewConn(conn)
+		if _, _, err := tp.ReadResponse(220); err != nil {
+			t.Fatalf("greeting: %v", err)
+		}
+		if err := tp.PrintfLine("EHLO localhost"); err != nil {
+			t.Fatalf("send EHLO: %v", err)
+		}
+		if _, _, err := tp.ReadResponse(250); err != nil {
+			t.Fatalf("reply to EHLO: %v", err)
+		}
+
+		start := time.Now()
+
+		commands := []string{"MAIL FROM:<sender@example.org>", "RCPT TO:<recipient@example.net>"}
+		for _, command := range commands {
+			if err := tp.PrintfLine("%s", command); err != nil {
+				t.Fatalf("send %s: %v", command, err)
+			}
+		}
+		for _, command := range commands {
+			if _, _, err := tp.ReadResponse(250); err != nil {
+				t.Errorf("reply to %s: %v", command, err)
+			}
+		}
+
+		if got := time.Since(start); got != 0 {
+			t.Errorf("the pipelined commands took %v of the fake clock, want no time", got)
+		}
+	})
 }

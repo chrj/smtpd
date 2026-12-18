@@ -15,13 +15,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error refuses the message. A refused `BDAT` refuses every chunk that
   follows in the same message. `middleware.CheckDataPreflight` lifts a
   `DataCheck` into this hook.
-- `smtptest.NewPipeServer` and `smtptest.NewUnstartedPipeServer` run the test
-  server over an in-memory pipe in place of TCP. A pipe applies its deadlines
-  in Go, so a test of a timeout inside a `testing/synctest` bubble takes no
-  real time. A pipe server serves plain SMTP only.
+- `smtptest.NewPipeServer`, `smtptest.NewPipeSTARTTLSServer`,
+  `smtptest.NewPipeTLSServer` and `smtptest.NewUnstartedPipeServer` run the
+  test server over an in-memory pipe in place of TCP. A pipe applies its
+  deadlines in Go, so a test of a timeout inside a `testing/synctest` bubble
+  takes no real time.
 - `smtptest.Server.DialContext` opens a raw connection to a test server. It
   has the signature of `net.Dialer.DialContext`, so a client library under
   test can take it as its dialer.
+
+### Changed
+
+- The certificate of the TLS servers of `smtptest` is valid from 1999 to
+  2100. Before, it was valid from one hour before the first server of the
+  test binary until 24 hours after. A `testing/synctest` bubble starts its
+  clock in the year 2000, so the old window failed there.
 
 ## [2.7.1] - 2026-12-18
 

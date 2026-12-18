@@ -819,15 +819,14 @@ func TestTimeoutClose(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		l := runpipeserver(t, &smtpd.Server{
+		ts := runPipeServer(t, &smtpd.Server{
 			MaxConnections: 1,
 			ReadTimeout:    time.Second,
 			WriteTimeout:   time.Second,
 			Logger:         testLogger(t),
 		})
-		defer func() { _ = l.Close() }()
 
-		c1, err := smtp.NewClient(l.dial(t), "localhost")
+		c1, err := smtp.NewClient(dialPipe(t, ts), "localhost")
 		if err != nil {
 			t.Fatalf("NewClient failed: %v", err)
 		}
@@ -836,7 +835,7 @@ func TestTimeoutClose(t *testing.T) {
 		time.Sleep(time.Second * 2)
 		synctest.Wait()
 
-		c2, err := smtp.NewClient(l.dial(t), "localhost")
+		c2, err := smtp.NewClient(dialPipe(t, ts), "localhost")
 		if err != nil {
 			t.Fatalf("NewClient failed: %v", err)
 		}
@@ -864,18 +863,13 @@ func TestTLSTimeout(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		l := runpipeserver(t, &smtpd.Server{
+		ts := runPipeSTARTTLSServer(t, &smtpd.Server{
 			ReadTimeout:  time.Second * 2,
 			WriteTimeout: time.Second * 2,
-			TLSConfig:    pipeServerTLS(),
 			Logger:       testLogger(t),
 		})
-		defer func() { _ = l.Close() }()
 
-		// The deferred close releases the server, which writes a closeNotify
-		// alert of its own when it closes the session on QUIT. A pipe carries
-		// no buffer, so that write waits for a reader that no longer reads.
-		conn := l.dial(t)
+		conn := dialPipe(t, ts)
 		defer func() { _ = conn.Close() }()
 
 		c, err := smtp.NewClient(conn, "localhost")
@@ -884,7 +878,7 @@ func TestTLSTimeout(t *testing.T) {
 		}
 
 		// The session below runs on a TLS connection.
-		if err := c.StartTLS(pipeClientTLS()); err != nil {
+		if err := c.StartTLS(ts.ClientTLSConfig()); err != nil {
 			t.Fatalf("STARTTLS failed: %v", err)
 		}
 
@@ -908,12 +902,7 @@ func TestTLSTimeout(t *testing.T) {
 
 		time.Sleep(time.Second)
 
-		// QUIT goes through Cmd, not Client.Quit. Quit closes the TLS client
-		// after the reply, and the server closes its own TLS conn on QUIT.
-		// Both closes write a closeNotify alert, and the two writes then wait
-		// for each other. A socket hides this, because the kernel buffers
-		// both alerts.
-		if err := smtptest.Cmd(c.Text, 221, "QUIT"); err != nil {
+		if err := c.Quit(); err != nil {
 			t.Fatalf("QUIT failed: %v", err)
 		}
 	})
