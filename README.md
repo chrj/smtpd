@@ -138,15 +138,16 @@ middleware only "participates" in phases whose field it sets:
 
 ```go
 type Middleware struct {
-    CheckConnection func(ctx, peer) (ctx, error)
-    CheckHelo       func(ctx, peer, name) (ctx, error)
-    CheckSender     func(ctx, peer, addr) (ctx, error)
-    CheckRecipient  func(ctx, peer, addr) (ctx, error)
-    Authenticate    func(ctx, peer, user, pass) (ctx, error)
-    Verify          func(ctx, peer, name) (ctx, Verification, error)
-    Handler         Handler                              // pre-deliver stage
-    Reset           func(ctx, peer) ctx
-    Disconnect      func(ctx, peer, err error)
+    CheckConnection    func(ctx, peer) (ctx, error)
+    CheckHelo          func(ctx, peer, name) (ctx, error)
+    CheckSender        func(ctx, peer, addr) (ctx, error)
+    CheckRecipient     func(ctx, peer, addr) (ctx, error)
+    CheckDataPreflight func(ctx, peer, env) (ctx, error)    // before the message
+    Authenticate       func(ctx, peer, user, pass) (ctx, error)
+    Verify             func(ctx, peer, name) (ctx, Verification, error)
+    Handler            Handler                              // pre-deliver stage
+    Reset              func(ctx, peer) ctx
+    Disconnect         func(ctx, peer, err error)
 }
 ```
 
@@ -335,8 +336,9 @@ flowchart TD
     rcptTo --> checkRecipient["CheckRecipient"]
     checkRecipient --> data["DATA"]
     checkRecipient --> bdat["BDAT (1..n)"]
-    data --> middlewareHandler["middleware Handler"]
-    bdat --> middlewareHandler
+    data --> checkDataPreflight["CheckDataPreflight"]
+    bdat --> checkDataPreflight
+    checkDataPreflight --> middlewareHandler["middleware Handler"]
     middlewareHandler --> serverHandler["Server.Handler"]
     serverHandler --> rset["RSET"]
     rset --> resetHook["Reset"]
@@ -346,7 +348,7 @@ flowchart TD
     classDef hook fill:#f59e0b,stroke:#92400e,color:#111827;
 
     class accept,helo,starttls,auth,vrfy,mailFrom,rcptTo,data,bdat,rset phase;
-    class checkConnection,checkHelo,authenticate,verifyHook,checkSender,checkRecipient,middlewareHandler,serverHandler,resetHook hook;
+    class checkConnection,checkHelo,authenticate,verifyHook,checkSender,checkRecipient,checkDataPreflight,middlewareHandler,serverHandler,resetHook hook;
 ```
 
 Blue boxes are SMTP phases; amber boxes are middleware hooks. The `Envelope`
@@ -1242,17 +1244,44 @@ signatures and matching adapters that turn them into a `smtpd.Middleware`:
 ```go
 type PeerCheck func(ctx, peer) error                 // Connect, Helo
 type AddrCheck func(ctx, peer, addr) error           // MailFrom, RcptTo
-type DataCheck func(ctx, peer, env) error            // post-DATA
+type DataCheck func(ctx, peer, env) error            // DataPreflight, post-DATA
 ```
 
 ```go
 srv.Use(middleware.CheckConnection(myPeerCheck))
 srv.Use(middleware.CheckSender(mySenderCheck))
+srv.Use(middleware.CheckDataPreflight(myEnvelopeCheck))
 srv.Use(middleware.CheckData(myDataCheck))
 ```
 
 This is the pattern used by built-ins like `SPF`, `RBL`, and `Greylist`, which
 expose check methods you can wire to any compatible phase.
+
+### Checking the envelope before the message
+
+`CheckDataPreflight` runs when the client starts to send the message: at
+`DATA`, before the `354` reply, and at the first `BDAT` chunk. The envelope
+is complete at that point, and no part of the message has arrived. Use it for
+a rule that needs every recipient, but not the message.
+
+This example refuses a bounce with more than one recipient. A bounce has the
+null sender, and it goes to one address:
+
+```go
+srv.Use(smtpd.Middleware{
+    CheckDataPreflight: func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+        if env.Sender == "" && len(env.Recipients) > 1 {
+            return ctx, smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 7, 1}, Message: "A bounce goes to one recipient"}
+        }
+        return ctx, nil
+    },
+})
+```
+
+The hook gets a copy of the envelope, so a change to it does not reach the
+server. `env.Data` is nil. A refused `DATA` command keeps the transaction
+open. A refused `BDAT` refuses every chunk of the message, and the server
+discards the octets of those chunks.
 
 ### Mutating the envelope
 
