@@ -2,6 +2,9 @@
 // smtpd.Server on the loopback interface, so a test can drive an SMTP client
 // end to end: over a plain connection, over STARTTLS, or over implicit TLS.
 //
+// A pipe server runs the same server for plain SMTP over an in-memory pipe in
+// place of TCP. Use it to test a timeout inside a testing/synctest bubble.
+//
 // The package follows net/http/httptest. A Server starts on a port that the
 // system chooses, and it presents a self-signed certificate for "localhost"
 // when the test supplies none. A setup error that a test cannot correct,
@@ -55,12 +58,13 @@ type Server struct {
 	Addr string
 
 	// Host and Port are the two parts of Addr. Host is also the name that
-	// smtp.PlainAuth expects. They stay empty and zero when the test replaced
-	// Listener with a listener that is not TCP.
+	// smtp.PlainAuth expects. They stay empty and zero for a pipe server, and
+	// when the test replaced Listener with a listener that is not TCP.
 	Host string
 	Port int
 
-	// Listener is the loopback listener that the server accepts on. Replace
+	// Listener is the listener that the server accepts on: a TCP listener on
+	// the loopback interface, or an in-memory pipe for a pipe server. Replace
 	// it before a Start method to serve on a listener of your own.
 	Listener net.Listener
 
@@ -126,8 +130,13 @@ func NewTLSServer(h smtpd.Handler) *Server {
 // gives the messages to h. Change Config and TLS, then call one of the Start
 // methods.
 func NewUnstartedServer(h smtpd.Handler) *Server {
+	return newServer(newLocalListener(), h)
+}
+
+// newServer returns a server that accepts on l and gives the messages to h.
+func newServer(l net.Listener, h smtpd.Handler) *Server {
 	return &Server{
-		Listener: newLocalListener(),
+		Listener: l,
 		Config: &smtpd.Server{
 			Hostname: "localhost",
 			Handler:  h,
@@ -143,8 +152,9 @@ func (s *Server) Start() {
 }
 
 // StartSTARTTLS serves plain SMTP on the listener and advertises STARTTLS in
-// the reply to EHLO.
+// the reply to EHLO. It panics on a pipe server.
 func (s *Server) StartSTARTTLS() {
+	s.refusePipe("StartSTARTTLS")
 	s.Config.TLSConfig = s.tlsConfig()
 	s.transport = starttls
 	s.serve(s.Listener)
@@ -154,8 +164,9 @@ func (s *Server) StartSTARTTLS() {
 // greeting. This is the SMTPS deployment on port 465.
 //
 // The server does not advertise STARTTLS on such a connection, because it is
-// already secure.
+// already secure. StartTLS panics on a pipe server.
 func (s *Server) StartTLS() {
+	s.refusePipe("StartTLS")
 	s.Config.TLSConfig = s.tlsConfig()
 	s.transport = implicitTLS
 	s.serve(tls.NewListener(s.Listener, s.Config.TLSConfig))
@@ -169,8 +180,8 @@ func (s *Server) StartTLS() {
 // Each call opens one connection. The caller must call Quit or Close on the
 // client.
 //
-// Dial needs a TCP listener. A test that replaced Listener must open the
-// connection itself.
+// Dial needs a TCP listener or the pipe of a pipe server. A test that
+// replaced Listener must open the connection itself.
 func (s *Server) Dial() *smtp.Client {
 	if s.Addr == "" {
 		panic("smtptest: the server is not started")
@@ -224,23 +235,51 @@ func (s *Server) dialConn(deadline time.Time) net.Conn {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 
-	if s.transport == implicitTLS {
-		d := tls.Dialer{Config: s.ClientTLSConfig()}
+	conn, err := s.DialContext(ctx, "", "")
+	if err != nil {
+		panic(err.Error())
+	}
 
-		conn, err := d.DialContext(ctx, "tcp", s.Addr)
-		if err != nil {
-			panic(fmt.Sprintf("smtptest: TLS dial %s: %v", s.Addr, err))
-		}
+	if s.transport != implicitTLS {
 		return conn
+	}
+
+	tlsConn := tls.Client(conn, s.ClientTLSConfig())
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		_ = conn.Close()
+		panic(fmt.Sprintf("smtptest: TLS handshake with %s: %v", s.Addr, err))
+	}
+	return tlsConn
+}
+
+// DialContext opens a raw connection to the server. It has the signature of
+// net.Dialer.DialContext, so a client library under test can take it as its
+// dialer. It ignores network and addr: the connection always goes to this
+// server, over TCP to Addr or over the pipe of a pipe server.
+//
+// The connection is raw. The client sends STARTTLS to a STARTTLS server, and
+// it starts the TLS handshake with an implicit TLS server. The caller must
+// close the connection.
+//
+// On a pipe server, DialContext waits until the server accepts the
+// connection or ctx ends. After Close, it returns an error that wraps
+// net.ErrClosed.
+func (s *Server) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if s.Addr == "" {
+		return nil, errors.New("smtptest: dial: the server is not started, so call a Start method first")
+	}
+
+	if l, ok := s.Listener.(*pipeListener); ok {
+		return l.dial(ctx)
 	}
 
 	var d net.Dialer
 
 	conn, err := d.DialContext(ctx, "tcp", s.Addr)
 	if err != nil {
-		panic(fmt.Sprintf("smtptest: dial %s: %v", s.Addr, err))
+		return nil, fmt.Errorf("smtptest: dial %s: %w", s.Addr, err)
 	}
-	return conn
+	return conn, nil
 }
 
 // Close stops the server and waits for the sessions that are still open. The
@@ -365,6 +404,16 @@ func (s *Server) ClientTLSConfig() *tls.Config {
 		RootCAs:    pool,
 		ServerName: name,
 		MinVersion: tls.VersionTLS12,
+	}
+}
+
+// refusePipe panics on a pipe server. A TLS session over a pipe cannot close
+// cleanly. Both sides write a close_notify alert at the same time, and a pipe
+// has no buffer, so each write waits for the other.
+func (s *Server) refusePipe(method string) {
+	if _, ok := s.Listener.(*pipeListener); ok {
+		panic(fmt.Sprintf("smtptest: %s on a pipe server: a pipe server serves plain SMTP only, so call Start, "+
+			"or use NewUnstartedServer for TLS", method))
 	}
 }
 

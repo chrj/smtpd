@@ -58,7 +58,8 @@ Features
   greylisting, per-IP rate limiting, per-IP limiting of failed authentication,
   `RequireAuth`, `RequireTLS`
 * Test servers in `github.com/chrj/smtpd/v2/smtptest`, for end-to-end tests of
-  an SMTP client
+  an SMTP client, and a server on an in-memory pipe for timeout tests in a
+  `testing/synctest` bubble
 
 Quick start
 -----------
@@ -1391,6 +1392,15 @@ Each call opens one connection. Use `Dial` for the parts of a test that only
 need a working client. A client library under test connects to `Addr`
 itself.
 
+`DialContext` opens a raw connection and does no handshake. It has the
+signature of `net.Dialer.DialContext`, so a client library under test can
+take it as its dialer. It ignores the network and the address, and it always
+connects to the server:
+
+```go
+conn, err := srv.DialContext(ctx, "tcp", "mx.example.org:25")
+```
+
 If the server stopped, `Dial` panics with the reason from `Serve`. A test
 with a bad configuration reads that reason instead of a dial error.
 
@@ -1467,11 +1477,48 @@ srv.Start()
 defer srv.Close()
 ```
 
+### Pipe server
+
+`NewPipeServer` and `NewUnstartedPipeServer` run the server over an in-memory
+pipe in place of TCP. Use a pipe server to test a timeout inside a
+`testing/synctest` bubble. A pipe applies its deadlines in Go, so the fake
+clock of the bubble controls them. A TCP deadline comes from the operating
+system, which keeps the real clock.
+
+```go
+synctest.Test(t, func(t *testing.T) {
+    srv := smtptest.NewUnstartedPipeServer(nil)
+    srv.Config.ReadTimeout = time.Minute
+    srv.Start()
+    defer srv.Close()
+
+    c := srv.Dial()
+    defer c.Close()
+
+    time.Sleep(2 * time.Minute)
+    // The server closed the session, and no real time went by.
+})
+```
+
+Make the server inside the bubble. A bubble controls only the channels and
+the timers that were made inside it.
+
+A pipe server differs from a TCP server in these ways:
+
+* `Addr` is `"pipe"`, and `Host` and `Port` stay empty and zero. `Dial` and
+  `DialContext` open the connections.
+* `Peer.Addr` is the address of the pipe and carries no IP address. The
+  server trusts the connection to send XCLIENT and a PROXY header, as it
+  trusts a unix socket.
+* It serves plain SMTP only. `StartSTARTTLS` and `StartTLS` panic. A pipe
+  has no buffer, so at the end of a TLS session the two `close_notify`
+  alerts wait for each other.
+
 ### A listener of your own
 
 The server accepts on a TCP listener of the loopback interface, because most
 SMTP clients take an address and not a connection. A test that needs another
-transport, such as an in-memory pipe, replaces `Listener` before a `Start`
+transport, such as a unix socket, replaces `Listener` before a `Start`
 method:
 
 ```go
