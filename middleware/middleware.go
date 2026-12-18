@@ -5,7 +5,7 @@
 //
 //	PeerCheck - peer only (Connect, Helo)
 //	AddrCheck - peer + an SMTP address (MailFrom, RcptTo)
-//	DataCheck - peer + the completed Envelope (after DATA)
+//	DataCheck - peer + the Envelope (CheckDataPreflight, CheckData)
 //
 // Each signature is lifted into an smtpd.Middleware by the matching Check*
 // function. The returned Middleware sets only the field for the SMTP phase
@@ -24,7 +24,9 @@ type PeerCheck func(ctx context.Context, peer smtpd.Peer) error
 // AddrCheck inspects the peer and an SMTP address. Use with CheckSender or CheckRecipient.
 type AddrCheck func(ctx context.Context, peer smtpd.Peer, addr string) error
 
-// DataCheck inspects the peer and the completed envelope. Use with CheckData.
+// DataCheck inspects the peer and the envelope. Use with CheckDataPreflight,
+// before the message arrives, or with CheckData, where env.Data gives the
+// message.
 type DataCheck func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) error
 
 // CheckConnection returns a Middleware that runs c when a new connection is
@@ -63,6 +65,17 @@ func CheckRecipient(c AddrCheck) smtpd.Middleware {
 	return smtpd.Middleware{
 		CheckRecipient: func(ctx context.Context, peer smtpd.Peer, addr string) (context.Context, error) {
 			return ctx, c(ctx, peer, addr)
+		},
+	}
+}
+
+// CheckDataPreflight returns a Middleware that runs c at the DATA command and
+// at the first BDAT chunk, before the message arrives. env holds the sender
+// and every recipient, and env.Data is nil. An error refuses the message.
+func CheckDataPreflight(c DataCheck) smtpd.Middleware {
+	return smtpd.Middleware{
+		CheckDataPreflight: func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+			return ctx, c(ctx, peer, env)
 		},
 	}
 }
