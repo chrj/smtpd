@@ -355,10 +355,9 @@ func TestPROXYV1WithoutATCPConnection(t *testing.T) {
 			},
 		})
 
-		l := runpipeserver(t, server)
-		defer func() { _ = l.Close() }()
+		ts := runPipeServer(t, server)
 
-		conn := l.dial(t)
+		conn := dialPipe(t, ts)
 		defer func() { _ = conn.Close() }()
 
 		tp := textproto.NewConn(conn)
@@ -862,16 +861,15 @@ func TestPROXYIdleConnectionTimesOut(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		l := runpipeserver(t, &smtpd.Server{
+		ts := runPipeServer(t, &smtpd.Server{
 			EnableProxyProtocol: true,
 			MaxConnections:      1,
 			ReadTimeout:         time.Second,
 			WriteTimeout:        time.Second,
 			Logger:              testLogger(t),
 		})
-		defer func() { _ = l.Close() }()
 
-		idle := l.dial(t)
+		idle := dialPipe(t, ts)
 
 		// The connection sends nothing, so the read of the header runs into
 		// the deadline.
@@ -884,7 +882,7 @@ func TestPROXYIdleConnectionTimesOut(t *testing.T) {
 
 		// The session gave its slot back, so the connection that follows
 		// takes one and runs.
-		conn := l.dial(t)
+		conn := dialPipe(t, ts)
 		header := proxyV2Header(0x1, 0x11, proxyV2Addrs("42.42.42.42", "5.6.7.8", 4242, 25))
 		if _, err := conn.Write(header); err != nil {
 			t.Fatalf("the header could not be written: %v", err)

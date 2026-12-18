@@ -53,12 +53,11 @@ func TestImplicitTLSHandshakeEndsAtReadTimeout(t *testing.T) {
 		}
 		server.Use(disconnectCounter(&rec))
 
-		l := runpipeTLSServer(t, server)
-		defer func() { _ = l.Close() }()
+		ts := runPipeTLSServer(t, server)
 
 		// The close also releases a server that still waits for the handshake,
 		// so that a failure of this test ends the bubble.
-		idle := l.dial(t)
+		idle := dialPipe(t, ts)
 		defer func() { _ = idle.Close() }()
 
 		time.Sleep(2 * time.Second)

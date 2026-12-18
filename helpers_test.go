@@ -69,6 +69,66 @@ func runImplicitTLSServer(t *testing.T, server *smtpd.Server, mws ...smtpd.Middl
 	return ts
 }
 
+// newPipeTestServer wraps server and its middlewares in a test server on an
+// in-memory pipe, which stops when the test ends. The caller starts it.
+//
+// A test inside a synctest bubble uses a pipe server, because the bubble
+// controls the deadlines of a pipe and not those of a TCP socket. Make the
+// server inside the bubble. The cleanup runs inside it as well.
+func newPipeTestServer(t *testing.T, server *smtpd.Server, mws []smtpd.Middleware) *smtptest.Server {
+	t.Helper()
+
+	ts := smtptest.NewUnstartedPipeServer(nil)
+	ts.Config = server
+
+	for _, m := range mws {
+		ts.Config.Use(m)
+	}
+
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// runPipeServer starts a server on an in-memory pipe.
+func runPipeServer(t *testing.T, server *smtpd.Server, mws ...smtpd.Middleware) *smtptest.Server {
+	t.Helper()
+
+	ts := newPipeTestServer(t, server, mws)
+	ts.Start()
+	return ts
+}
+
+// runPipeSTARTTLSServer starts a server on an in-memory pipe that advertises
+// STARTTLS. ClientTLSConfig on the result trusts its certificate.
+func runPipeSTARTTLSServer(t *testing.T, server *smtpd.Server, mws ...smtpd.Middleware) *smtptest.Server {
+	t.Helper()
+
+	ts := newPipeTestServer(t, server, mws)
+	ts.StartSTARTTLS()
+	return ts
+}
+
+// runPipeTLSServer starts a server on an in-memory pipe that expects TLS
+// before the greeting.
+func runPipeTLSServer(t *testing.T, server *smtpd.Server, mws ...smtpd.Middleware) *smtptest.Server {
+	t.Helper()
+
+	ts := newPipeTestServer(t, server, mws)
+	ts.StartTLS()
+	return ts
+}
+
+// dialPipe opens a raw connection to a pipe server.
+func dialPipe(t *testing.T, ts *smtptest.Server) net.Conn {
+	t.Helper()
+
+	conn, err := ts.DialContext(t.Context(), "", "")
+	if err != nil {
+		t.Fatalf("DialContext failed: %v", err)
+	}
+	return conn
+}
+
 // dialIdle opens a connection that sends nothing. It stands for a client that
 // reached the server and then stopped, before the TLS handshake and before
 // every command.

@@ -123,14 +123,13 @@ func TestDATAThatEndsWithBareLFGetsNoReply(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		rec := &smtptest.Recorder{}
-		l := runpipeserver(t, &smtpd.Server{
+		ts := runPipeServer(t, &smtpd.Server{
 			DataTimeout: 30 * time.Second,
 			Logger:      testLogger(t),
 			Handler:     rec.Handler,
 		})
-		defer func() { _ = l.Close() }()
 
-		conn := l.dial(t)
+		conn := dialPipe(t, ts)
 		defer func() { _ = conn.Close() }()
 
 		c, err := smtp.NewClient(conn, "localhost")
