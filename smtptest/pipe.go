@@ -103,20 +103,40 @@ func (l *pipeListener) Addr() net.Addr {
 // dial makes a pipe and waits until Accept takes the server end of it. It
 // returns the client end.
 func (l *pipeListener) dial(ctx context.Context) (net.Conn, error) {
+	// A select takes a ready case at random, and a waiting Accept makes the
+	// hand-over ready. A closed listener and an ended context must fail the
+	// dial every time, so they are looked at first.
+	if err := l.dialErr(ctx); err != nil {
+		return nil, err
+	}
+
 	client, server := net.Pipe()
 
 	select {
 	case l.conns <- server:
 		return client, nil
 	case <-l.closed:
-		_ = client.Close()
-		_ = server.Close()
-		return nil, fmt.Errorf("smtptest: dial the pipe: the server is closed: %w", net.ErrClosed)
 	case <-ctx.Done():
-		_ = client.Close()
-		_ = server.Close()
-		return nil, fmt.Errorf("smtptest: dial the pipe: the server accepted no connection before the context ended: %w", ctx.Err())
 	}
+
+	_ = client.Close()
+	_ = server.Close()
+	return nil, l.dialErr(ctx)
+}
+
+// dialErr returns the error of a dial that cannot complete, because the
+// listener is closed or ctx ended. It returns nil while a dial can complete.
+func (l *pipeListener) dialErr(ctx context.Context) error {
+	select {
+	case <-l.closed:
+		return fmt.Errorf("smtptest: dial the pipe: the server is closed: %w", net.ErrClosed)
+	default:
+	}
+
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("smtptest: dial the pipe: the server accepted no connection before the context ended: %w", err)
+	}
+	return nil
 }
 
 // pipeAddr is the address of the listener. It has the network and the text of

@@ -91,3 +91,48 @@ func TestPipeListenerCloseTwice(t *testing.T) {
 		}
 	}
 }
+
+// TestPipeListenerDialWithAnEndedContext covers a dial with a context that
+// ended before the call, while an Accept waits. The dial fails each time, as
+// net.Dialer does. A select takes a ready case at random, and the waiting
+// Accept makes the hand-over ready as well.
+func TestPipeListenerDialWithAnEndedContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newPipeListener()
+		defer func() { _ = l.Close() }()
+
+		accepted := make(chan int, 1)
+		go func() {
+			n := 0
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					accepted <- n
+					return
+				}
+				_ = c.Close()
+				n++
+			}
+		}()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		for i := range 100 {
+			synctest.Wait()
+
+			conn, err := l.dial(ctx)
+			if conn != nil {
+				_ = conn.Close()
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("dial %d: got %v, want an error that wraps %v", i+1, err, context.Canceled)
+			}
+		}
+
+		_ = l.Close()
+		if n := <-accepted; n != 0 {
+			t.Errorf("Accept took %d connections, want 0", n)
+		}
+	})
+}
