@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Middleware.CheckDataPreflight` runs when the client starts to send a
+  message, before the message arrives: at `DATA`, before the `354` reply, and
+  at the first `BDAT` chunk. It sees the sender and every recipient, and an
+  error refuses the message. A refused `BDAT` refuses every chunk that
+  follows in the same message. `middleware.CheckDataPreflight` lifts a
+  `DataCheck` into this hook.
+
 ## [2.7.1] - 2026-12-18
 
 ### Changed

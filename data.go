@@ -32,6 +32,11 @@ func (s *session) handleDATA(ctx context.Context, cmd *command) context.Context 
 		return s.replyEnhanced(ctx, 503, EnhancedCode{5, 5, 1}, "A BINARYMIME message needs BDAT")
 	}
 
+	ctx, err := s.server.checkDataPreflight(ctx, s.peer, s.envelope)
+	if err != nil {
+		return s.replyError(ctx, err)
+	}
+
 	ctx = s.reply(ctx, 354, "Go ahead. End your data with <CR><LF>.<CR><LF>")
 	_ = s.conn.SetDeadline(time.Now().Add(s.server.DataTimeout))
 

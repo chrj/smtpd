@@ -1,6 +1,9 @@
 package smtpd
 
-import "io"
+import (
+	"io"
+	"slices"
+)
 
 // BodyType is the value of the BODY parameter of MAIL FROM. RFC 1652 gives
 // the first two values, and RFC 3030 adds the third.
@@ -76,4 +79,22 @@ type Envelope struct {
 	// Recipients, and nil there gives that recipient the reply of the
 	// message.
 	recipientErrs []error
+}
+
+// preflightCopy gives the envelope that a CheckDataPreflight hook reads. It
+// shares no slice and no pointer with e, so a change to it does not reach the
+// transaction. Data is nil, because the message is not there yet.
+func (e *Envelope) preflightCopy() Envelope {
+	c := *e
+	c.Recipients = slices.Clone(e.Recipients)
+	c.Data = nil
+	c.recipientErrs = nil
+
+	if e.DSN != nil {
+		dsn := *e.DSN
+		dsn.Recipients = slices.Clone(e.DSN.Recipients)
+		c.DSN = &dsn
+	}
+
+	return c
 }
