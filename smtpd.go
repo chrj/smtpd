@@ -64,8 +64,8 @@ type Peer struct {
 }
 
 // Error is the SMTP protocol error returned by middleware phase hooks
-// (CheckConnection, CheckHelo, CheckSender, CheckRecipient, Authenticate,
-// Verify)
+// (CheckConnection, CheckHelo, CheckSender, CheckRecipient,
+// CheckDataPreflight, Authenticate, Verify)
 // and by Handler to signal a wire-level rejection. Code is the 3-digit
 // SMTP status code (for example 550 or 421) and Message is the text after
 // the code in the reply line. The session layer inspects the returned error
@@ -170,6 +170,25 @@ type Middleware struct {
 	CheckRecipient  func(ctx context.Context, peer Peer, addr string) (context.Context, error)
 	Authenticate    func(ctx context.Context, peer Peer, username, password string) (context.Context, error)
 	Reset           func(ctx context.Context, peer Peer) context.Context
+
+	// CheckDataPreflight runs when the client starts to send a message, before
+	// the message arrives. It runs at the DATA command, before the 354 reply,
+	// and at the first BDAT chunk of a message. The envelope is complete at
+	// that point, so the hook sees the sender and every recipient.
+	//
+	// env is a copy of the envelope, so a change to it does not reach the
+	// server. Data is nil, because the message is not there yet. Use Handler
+	// to read the message.
+	//
+	// The hooks run in Use order. The first error refuses the message, and
+	// no Handler runs. The DATA command gets the reply of the error, and the
+	// transaction stays open, so the client can send RSET. The first BDAT
+	// chunk and every chunk after it get the reply of the error. The server
+	// reads those chunks and discards them.
+	//
+	// In LMTP, a refused DATA command gets one reply. A refused BDAT LAST gets
+	// one reply for each recipient, as the end of every message does.
+	CheckDataPreflight func(ctx context.Context, peer Peer, env *Envelope) (context.Context, error)
 
 	// Verify runs for a VRFY command and looks the name up. name is the
 	// argument of the command, as the client wrote it: RFC 5321 section
@@ -418,6 +437,7 @@ type Server struct {
 	heloCheckers       []func(ctx context.Context, peer Peer, name string) (context.Context, error)
 	senderCheckers     []func(ctx context.Context, peer Peer, addr string) (context.Context, error)
 	recipientCheckers  []func(ctx context.Context, peer Peer, addr string) (context.Context, error)
+	preflightCheckers  []func(ctx context.Context, peer Peer, env *Envelope) (context.Context, error)
 	authenticators     []func(ctx context.Context, peer Peer, username, password string) (context.Context, error)
 	verifiers          []func(ctx context.Context, peer Peer, name string) (context.Context, Verification, error)
 	resetters          []func(ctx context.Context, peer Peer) context.Context
@@ -449,6 +469,9 @@ func (srv *Server) Use(m Middleware) *Server {
 	}
 	if m.CheckRecipient != nil {
 		srv.recipientCheckers = append(srv.recipientCheckers, m.CheckRecipient)
+	}
+	if m.CheckDataPreflight != nil {
+		srv.preflightCheckers = append(srv.preflightCheckers, m.CheckDataPreflight)
 	}
 	if m.Authenticate != nil {
 		srv.authenticators = append(srv.authenticators, m.Authenticate)
@@ -502,6 +525,21 @@ func (srv *Server) checkRecipient(ctx context.Context, peer Peer, addr string) (
 	var err error
 	for _, h := range srv.recipientCheckers {
 		ctx, err = h(ctx, peer, addr)
+		if err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
+}
+
+// checkDataPreflight runs the CheckDataPreflight hooks. Each hook gets a copy
+// of env of its own, so that no hook changes the transaction, or the envelope
+// that the next hook sees.
+func (srv *Server) checkDataPreflight(ctx context.Context, peer Peer, env *Envelope) (context.Context, error) {
+	var err error
+	for _, h := range srv.preflightCheckers {
+		view := env.preflightCopy()
+		ctx, err = h(ctx, peer, &view)
 		if err != nil {
 			return ctx, err
 		}

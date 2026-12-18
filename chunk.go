@@ -315,6 +315,16 @@ func (s *session) handleBDAT(ctx context.Context, cmd *command) context.Context 
 		}
 
 		s.chunk = &chunkTransfer{}
+
+		// The hooks run once for a message, where the transfer begins. A
+		// refusal stays on the transfer, so every chunk that follows gets the
+		// same answer. A chunk that the server takes after a refused one
+		// would start a message that lacks its first part.
+		ctx, err = s.server.checkDataPreflight(ctx, s.peer, s.envelope)
+		if err != nil {
+			logHookError(ctx, err)
+			s.chunk.failure = err
+		}
 	}
 
 	if refusal := s.chunkRefusal(size); refusal != nil {
@@ -409,8 +419,9 @@ func (s *session) refuseChunk(ctx context.Context, size int64, last bool, refusa
 		return ctx
 	}
 
-	// The refusal is an Error of the session, or a failure of the handler
-	// that went to the log when the session read it. Neither goes there again.
+	// The refusal is an Error of the session, a failure of the handler, or
+	// the error of a CheckDataPreflight hook. The session wrote the last two
+	// to the log where it read them, so none of them goes there again.
 	if last {
 		// The answer to the last chunk is the answer to the end of the
 		// message, and LMTP writes one of those for every recipient.
