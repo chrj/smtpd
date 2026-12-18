@@ -130,8 +130,13 @@ func NewTLSServer(h smtpd.Handler) *Server {
 // gives the messages to h. Change Config and TLS, then call one of the Start
 // methods.
 func NewUnstartedServer(h smtpd.Handler) *Server {
+	return newServer(newLocalListener(), h)
+}
+
+// newServer returns a server that accepts on l and gives the messages to h.
+func newServer(l net.Listener, h smtpd.Handler) *Server {
 	return &Server{
-		Listener: newLocalListener(),
+		Listener: l,
 		Config: &smtpd.Server{
 			Hostname: "localhost",
 			Handler:  h,

@@ -57,14 +57,7 @@ func NewPipeServer(h smtpd.Handler) *Server {
 // it. At the end of a TLS session, both sides write a close_notify alert at
 // the same time, and each write waits for the other.
 func NewUnstartedPipeServer(h smtpd.Handler) *Server {
-	s := NewUnstartedServer(h)
-
-	// A pipe server does not use the TCP listener of NewUnstartedServer. An
-	// error from the close of an unused listener tells a test nothing.
-	_ = s.Listener.Close()
-	s.Listener = newPipeListener()
-
-	return s
+	return newServer(newPipeListener(), h)
 }
 
 // pipeListener is a net.Listener that keeps its connections in memory. Each
