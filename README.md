@@ -1286,8 +1286,9 @@ discards the octets of those chunks.
 
 ### Mutating the envelope
 
-A middleware-level `Handler` runs as a pre-deliver stage: after DATA is
-received, before `Server.Handler`. Use it to rewrite or enrich the message.
+A middleware-level `Handler` runs as a pre-deliver stage, before
+`Server.Handler`. It starts when the message starts to arrive, and `env.Data`
+gives the message as it arrives. Use it to rewrite or enrich the message.
 This is also the v2 replacement for v1's `Envelope.AddReceivedLine`:
 
 ```go
