@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-18
+
 ### Added
 
 - `Middleware.CheckDataPreflight` runs when the client starts to send a
@@ -1051,7 +1053,8 @@ walkthrough.
 - `Peer.Password` — the password is still passed to the `Authenticate` hook but
   is no longer stored on `Peer`.
 
-[Unreleased]: https://github.com/chrj/smtpd/compare/v2.7.1...main
+[Unreleased]: https://github.com/chrj/smtpd/compare/v2.8.0...main
+[2.8.0]: https://github.com/chrj/smtpd/releases/tag/v2.8.0
 [2.7.1]: https://github.com/chrj/smtpd/releases/tag/v2.7.1
 [2.7.0]: https://github.com/chrj/smtpd/releases/tag/v2.7.0
 [2.6.0]: https://github.com/chrj/smtpd/releases/tag/v2.6.0
