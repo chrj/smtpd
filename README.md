@@ -1464,8 +1464,24 @@ close there as a clean end, so `Err` does not tell whether the client sent
 QUIT. A session that a client left open ends only at `Close`, and its `Err`
 then wraps `net.ErrClosed`.
 
-The `Start` methods add a `Disconnect` hook to `Config` for this, after the
-middleware of the test.
+`Transcript` holds each command of the client and each reply line of the
+server, in order, as `smtpd.Middleware.Trace` gives them. `Commands` gives
+the commands alone, so a test can check what the client sent:
+
+```go
+commands := sessions[0].Commands()
+if !slices.Contains(commands, "QUIT") {
+    t.Error("the client did not send QUIT")
+}
+```
+
+The transcript holds no octets of a message, and the server replaces the
+credentials of AUTH.
+
+The `Start` methods add a `Trace` and a `Disconnect` hook to `Config` for
+this, after the middleware of the test. They also wrap `Config.ConnContext`,
+to give each session a transcript of its own. The `ConnContext` of the test
+still runs first.
 
 ### Recipes for a test of an SMTP client
 
