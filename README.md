@@ -1481,7 +1481,9 @@ credentials of AUTH.
 The `Start` methods add a `Trace` and a `Disconnect` hook to `Config` for
 this, after the middleware of the test. They also wrap `Config.ConnContext`,
 to give each session a transcript of its own. The `ConnContext` of the test
-still runs first.
+still runs first. The transcript lives in the context of the session, so a
+hook or a handler of the test must return a context that comes from the one
+that it got, as for the logger of the session.
 
 ### Recipes for a test of an SMTP client
 

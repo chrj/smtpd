@@ -30,6 +30,11 @@ type Session struct {
 	// each reply of the server, in the order of the session, as
 	// smtpd.Middleware.Trace gives them. It holds no octets of a message, and
 	// the server replaces the credentials of AUTH.
+	//
+	// The transcript of a session lives in the context of the session. A
+	// hook or a handler of the test that returns a context that does not come
+	// from the one that it got takes it away, as it takes away the logger of
+	// the session, and the transcript of that session is then empty.
 	Transcript []smtpd.TraceLine
 }
 
