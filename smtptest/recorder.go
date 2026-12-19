@@ -109,6 +109,15 @@ func (r *Recorder) Wait(ctx context.Context, n int) ([]Message, error) {
 			r.mu.Unlock()
 			return messages, nil
 		}
+
+		// The count comes first. A message can arrive as ctx ends, and the
+		// select below then takes either case. The look at the count on the
+		// next pass keeps such a message.
+		if err := ctx.Err(); err != nil {
+			r.mu.Unlock()
+			return nil, fmt.Errorf("smtptest: wait for messages: %d of %d arrived before the context ended: %w", got, n, err)
+		}
+
 		if r.arrived == nil {
 			r.arrived = make(chan struct{})
 		}
@@ -118,7 +127,6 @@ func (r *Recorder) Wait(ctx context.Context, n int) ([]Message, error) {
 		select {
 		case <-arrived:
 		case <-ctx.Done():
-			return nil, fmt.Errorf("smtptest: wait for messages: %d of %d arrived before the context ended: %w", got, n, ctx.Err())
 		}
 	}
 }

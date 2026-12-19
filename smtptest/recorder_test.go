@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -276,4 +278,51 @@ func TestMessageParseMalformed(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Errorf("Parse: got %v, want %q", err, want)
 	}
+}
+
+// TestRecorderWaitMessageAndEndTogether covers a message that arrives at the
+// same time as the end of the context, after Wait looked at the messages and
+// before it waits. Both are then ready, and a select takes either at random.
+// The message is there, so Wait returns it every time.
+func TestRecorderWaitMessageAndEndTogether(t *testing.T) {
+	for i := range 100 {
+		rec := &smtptest.Recorder{}
+		ctx := &arrivingContext{
+			Context: context.Background(),
+			arrive:  func() { record(t, rec, "sender@example.org") },
+			done:    make(chan struct{}),
+		}
+
+		messages, err := rec.Wait(ctx, 1)
+		if err != nil || len(messages) != 1 {
+			t.Fatalf("try %d: Wait returned %d messages and %v, want the message that arrived", i+1, len(messages), err)
+		}
+	}
+}
+
+// arrivingContext ends at the first call of Done, and a message arrives at
+// that moment. Wait calls Done after it looked at the messages, so the message
+// arrives between that look and the wait.
+type arrivingContext struct {
+	context.Context
+	arrive func()
+	done   chan struct{}
+	once   sync.Once
+	ended  atomic.Bool
+}
+
+func (c *arrivingContext) Done() <-chan struct{} {
+	c.once.Do(func() {
+		c.arrive()
+		c.ended.Store(true)
+		close(c.done)
+	})
+	return c.done
+}
+
+func (c *arrivingContext) Err() error {
+	if c.ended.Load() {
+		return context.Canceled
+	}
+	return nil
 }
