@@ -292,7 +292,11 @@ func (s *session) serve(ctx context.Context) {
 			return
 		}
 
-		logger.DebugContext(ctx, "received", slog.String("line", s.logLine(line)))
+		// logLine counts down the lines of an AUTH exchange that it replaces,
+		// so it runs once for the log and the Trace hooks together.
+		text := s.logLine(line)
+		logger.DebugContext(ctx, "received", slog.String("line", text))
+		s.server.trace(ctx, s.peer, TraceLine{FromClient: true, Text: text})
 
 		// The command over the limit does not run. It gets the reply that
 		// ends the session in its place.
