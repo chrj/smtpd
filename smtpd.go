@@ -110,6 +110,18 @@ func (e Error) enhanced() EnhancedCode {
 	return defaultEnhancedCode(e.Code)
 }
 
+// ErrDropConnection makes the server close the connection without a reply. A
+// hook or a handler returns it, or an error that wraps it, in the place of an
+// Error. The server writes no reply to the command, closes the connection
+// after it, and gives the error to the Disconnect hooks. It does not write
+// the error to the log as a fault.
+//
+// Use it for a client that the server ends without a word. In a test of a
+// client, it stands for a connection that breaks, such as after the end of a
+// message and before the reply to it. The client then cannot know whether
+// the message arrived.
+var ErrDropConnection = errors.New("smtpd: drop the connection without a reply")
+
 // PanicError is the error recorded on a session when a Handler or a
 // middleware hook panics. Value is the value given to panic and Stack is the
 // stack trace taken at the point of recovery. Disconnect hooks receive it

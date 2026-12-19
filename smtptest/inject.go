@@ -93,7 +93,8 @@ type Fault struct {
 	//
 	// A nil Reply keeps the normal reply, so a fault with a Delay alone only
 	// slows the server down. A Reply with the code 421 also ends the
-	// session after the command, as the server does for every 421.
+	// session after the command, as the server does for every 421. A Reply
+	// of smtpd.ErrDropConnection closes the connection with no reply.
 	Reply error
 
 	// Times is the number of times that the fault applies, over all sessions

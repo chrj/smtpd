@@ -48,6 +48,10 @@ type session struct {
 	// command is done.
 	closeAfterCommand bool
 
+	// silent is set when a hook or a handler asked for ErrDropConnection. The
+	// session writes no more replies, and it closes after the command.
+	silent bool
+
 	// authFailures counts the AUTH commands of this session that the
 	// Authenticate hooks refused. Server.MaxAuthAttempts bounds it, and a
 	// successful AUTH sets it back to zero.

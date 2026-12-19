@@ -20,8 +20,8 @@ func (s *session) reply(ctx context.Context, code int, message string) context.C
 func (s *session) replyEnhanced(ctx context.Context, code int, enhanced EnhancedCode, message string) context.Context {
 	// A closed session has no reader on the other end. The write would go
 	// into a buffer that nothing flushes, and the reply that the client did
-	// read was the last one.
-	if s.closed {
+	// read was the last one. A silent session closes without a reply.
+	if s.closed || s.silent {
 		return ctx
 	}
 
@@ -51,7 +51,7 @@ func (s *session) replyEnhanced(ctx context.Context, code int, enhanced Enhanced
 //
 // The first line is a separate argument, so that a reply always has one.
 func (s *session) replyMultiline(ctx context.Context, code int, first string, rest ...string) context.Context {
-	if s.closed {
+	if s.closed || s.silent {
 		return ctx
 	}
 
@@ -131,8 +131,25 @@ func (s *session) status(enhanced EnhancedCode) string {
 // replyError answers a hook that returned an error, with the reply of
 // hookReply. An error that is not an Error goes to the log first.
 func (s *session) replyError(ctx context.Context, err error) context.Context {
+	if s.drop(err) {
+		return ctx
+	}
 	logHookError(ctx, err)
 	return s.replyHook(ctx, hookReply(err))
+}
+
+// drop ends the session without a reply when err wraps ErrDropConnection,
+// and reports whether it did. The session writes nothing more, and the read
+// loop closes it after the command. So the Reset hooks of the command still
+// run before the Disconnect hooks, which get err.
+func (s *session) drop(err error) bool {
+	if !errors.Is(err, ErrDropConnection) {
+		return false
+	}
+	s.setErr(err)
+	s.silent = true
+	s.closeAfterCommand = true
+	return true
 }
 
 // replyHook writes the reply that hookReply chose. A 421 from a hook or a
@@ -244,6 +261,9 @@ func sameError(a, b error) (same bool) {
 // isReply reports whether err is an Error, which a hook returns to choose its
 // reply. It reads err alone, and not the errors that err wraps.
 func isReply(err error) bool {
+	if err == ErrDropConnection {
+		return true
+	}
 	_, ok := err.(Error)
 	return ok
 }

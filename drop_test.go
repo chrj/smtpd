@@ -1,0 +1,191 @@
+package smtpd_test
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"reflect"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/chrj/smtpd/v2"
+	"github.com/chrj/smtpd/v2/smtptest"
+)
+
+// dropHandler is a Handler that reads the message and then drops the
+// connection, as a server that breaks before its reply does.
+func dropHandler(ctx context.Context, _ smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+	if _, err := io.Copy(io.Discard, env.Data); err != nil {
+		return ctx, err
+	}
+	return ctx, smtpd.ErrDropConnection
+}
+
+// sessionErr waits for the end of the first session of ts and returns the
+// error that the Disconnect hooks got.
+func sessionErr(t *testing.T, ts *smtptest.Server) error {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	sessions, err := ts.WaitSessions(ctx, 1)
+	if err != nil {
+		t.Fatalf("wait for the end of the session: %v", err)
+	}
+	return sessions[0].Err
+}
+
+// TestDropConnection covers a hook or a handler that returns
+// ErrDropConnection. The server writes no reply to the command and closes
+// the connection, and the Disconnect hooks get the error.
+func TestDropConnection(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		server  *smtpd.Server
+		mw      smtpd.Middleware
+		lmtp    bool
+		session func(t *testing.T, c *rawClient)
+	}{
+		{
+			name:   "RCPT TO",
+			server: &smtpd.Server{},
+			mw: smtpd.Middleware{
+				CheckRecipient: func(ctx context.Context, _ smtpd.Peer, _ string) (context.Context, error) {
+					return ctx, smtpd.ErrDropConnection
+				},
+			},
+			session: func(t *testing.T, c *rawClient) {
+				c.send("EHLO localhost")
+				c.send("MAIL FROM:<sender@example.org>")
+				c.write([]byte("RCPT TO:<recipient@example.net>\r\n"))
+			},
+		},
+		{
+			// The message arrived, and the reply to it did not.
+			name:   "the end of a DATA message",
+			server: &smtpd.Server{Handler: dropHandler},
+			session: func(t *testing.T, c *rawClient) {
+				c.send("EHLO localhost")
+				c.send("MAIL FROM:<sender@example.org>")
+				c.send("RCPT TO:<recipient@example.net>")
+				c.send("DATA")
+				c.write([]byte("body\r\n.\r\n"))
+			},
+		},
+		{
+			name:   "BDAT LAST",
+			server: &smtpd.Server{Handler: dropHandler},
+			session: func(t *testing.T, c *rawClient) {
+				c.send("EHLO localhost")
+				c.send("MAIL FROM:<sender@example.org>")
+				c.send("RCPT TO:<recipient@example.net>")
+				c.write([]byte("BDAT 6 LAST\r\nbody\r\n"))
+			},
+		},
+		{
+			// No recipient gets a reply.
+			name:   "the end of an LMTP message",
+			server: &smtpd.Server{Handler: dropHandler},
+			lmtp:   true,
+			session: func(t *testing.T, c *rawClient) {
+				openLMTP(t, c, "one@example.net", "two@example.net")
+				c.send("DATA")
+				c.write([]byte("body\r\n.\r\n"))
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var ts *smtptest.Server
+			if tc.lmtp {
+				ts = lmtpserver(t, tc.server, tc.mw)
+			} else {
+				tc.server.Logger = testLogger(t)
+				ts = runserver(t, tc.server, tc.mw)
+			}
+
+			c := dialRaw(t, ts.Addr)
+			tc.session(t, c)
+			expectClosed(t, c)
+
+			if err := sessionErr(t, ts); !errors.Is(err, smtpd.ErrDropConnection) {
+				t.Errorf("Disconnect got %v, want an error that wraps %v", err, smtpd.ErrDropConnection)
+			}
+		})
+	}
+}
+
+// TestDropConnectionAtTheGreeting covers a CheckConnection hook that drops
+// the client. The client gets no greeting.
+func TestDropConnectionAtTheGreeting(t *testing.T) {
+	t.Parallel()
+
+	ts := runserver(t, &smtpd.Server{Logger: testLogger(t)}, smtpd.Middleware{
+		CheckConnection: func(ctx context.Context, _ smtpd.Peer) (context.Context, error) {
+			return ctx, smtpd.ErrDropConnection
+		},
+	})
+
+	conn, err := net.Dial("tcp", ts.Addr)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if !errors.Is(err, io.EOF) {
+		t.Errorf("read the greeting: got %q and %v, want the end of the connection", line, err)
+	}
+	if err := sessionErr(t, ts); !errors.Is(err, smtpd.ErrDropConnection) {
+		t.Errorf("Disconnect got %v, want an error that wraps %v", err, smtpd.ErrDropConnection)
+	}
+}
+
+// TestDropConnectionKeepsTheOrderOfTheHooks covers a handler that drops the
+// connection at the end of a message. The server ends the transaction before
+// the session, so the Reset hooks run before the Disconnect hooks.
+func TestDropConnectionKeepsTheOrderOfTheHooks(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu    sync.Mutex
+		hooks []string
+	)
+	note := func(name string) {
+		mu.Lock()
+		defer mu.Unlock()
+		hooks = append(hooks, name)
+	}
+
+	ts := runserver(t, &smtpd.Server{Logger: testLogger(t), Handler: dropHandler}, smtpd.Middleware{
+		Reset: func(ctx context.Context, _ smtpd.Peer) context.Context {
+			note("Reset")
+			return ctx
+		},
+		Disconnect: func(context.Context, smtpd.Peer, error) { note("Disconnect") },
+	})
+
+	c := dialRaw(t, ts.Addr)
+	c.send("EHLO localhost")
+	c.send("MAIL FROM:<sender@example.org>")
+	c.send("RCPT TO:<recipient@example.net>")
+	c.send("DATA")
+	c.write([]byte("body\r\n.\r\n"))
+	expectClosed(t, c)
+	_ = sessionErr(t, ts)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"Reset", "Disconnect"}; !reflect.DeepEqual(hooks, want) {
+		t.Errorf("hooks: got %q, want %q", hooks, want)
+	}
+}

@@ -105,6 +105,9 @@ func (s *session) replyDelivery(ctx context.Context, message string) context.Con
 // The reply writes nothing to the log. The session wrote an error of the
 // handler there where it read it, through logHandlerError.
 func (s *session) replyDeliveryError(ctx context.Context, err error) context.Context {
+	if s.drop(err) {
+		return ctx
+	}
 	reply := hookReply(err)
 	if !s.perRecipient() {
 		return s.replyHook(ctx, reply)
