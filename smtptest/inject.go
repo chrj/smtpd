@@ -100,6 +100,13 @@ type Fault struct {
 	// every time. A fault with an Addr counts only the commands for that
 	// address.
 	Times int
+
+	// After is the number of times that the fault lets pass before it
+	// applies, counted as Times is. Zero means that it applies from the
+	// first time. With both, the fault applies to the tries from After+1 to
+	// After+Times: a client that keeps its connection can send two messages,
+	// and the third gets the Reply.
+	After int
 }
 
 // Inject returns a Middleware that applies faults to the sessions of a
@@ -121,7 +128,7 @@ type Fault struct {
 // reply of the server, and it does not count for Times.
 //
 // Inject panics on a fault without a valid phase, on an Addr at a phase other
-// than AtMail and AtRcpt, and on a Delay or Times below zero.
+// than AtMail and AtRcpt, and on a Delay, Times or After below zero.
 func Inject(faults ...Fault) smtpd.Middleware {
 	byPhase := make(map[Phase][]*fault)
 	for i, f := range faults {
@@ -197,25 +204,31 @@ func (f Fault) validate() error {
 	if f.Times < 0 {
 		return fmt.Errorf("field Times is %d, want zero or more", f.Times)
 	}
+	if f.After < 0 {
+		return fmt.Errorf("field After is %d, want zero or more", f.After)
+	}
 	return nil
 }
 
-// fault is a Fault and the count of the times that it applied.
+// fault is a Fault and the count of the commands that it saw.
 type fault struct {
 	Fault
-	applied atomic.Int64
+	seen atomic.Int64
 }
 
-// take reports whether the fault applies to a command for addr, and counts
-// the times that it applied.
+// take reports whether the fault applies to a command for addr. It counts
+// every command that matches Addr, so that After and Times count the same
+// tries.
 func (f *fault) take(addr string) bool {
 	if f.Addr != "" && f.Addr != addr {
 		return false
 	}
-	if f.Times == 0 {
-		return true
+
+	try := f.seen.Add(1)
+	if try <= int64(f.After) {
+		return false
 	}
-	return f.applied.Add(1) <= int64(f.Times)
+	return f.Times == 0 || try <= int64(f.After)+int64(f.Times)
 }
 
 // apply runs the faults of one phase, in order, for a command for addr. It

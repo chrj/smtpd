@@ -235,6 +235,70 @@ func TestInjectTimes(t *testing.T) {
 	})
 }
 
+// TestInjectAfter sends five messages on one connection, as a client that
+// keeps its connection does, and checks which ones a fault refuses.
+func TestInjectAfter(t *testing.T) {
+	tempfail := smtpd.Error{Code: 451, Enhanced: smtpd.EnhancedCode{4, 3, 0}, Message: "Try again later"}
+
+	tests := []struct {
+		name  string
+		fault smtptest.Fault
+		// to holds the recipient of each message.
+		to   []string
+		want []int
+	}{
+		{
+			name:  "After alone",
+			fault: smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, After: 2},
+			to:    []string{"a@example.net", "a@example.net", "a@example.net", "a@example.net", "a@example.net"},
+			want:  []int{0, 0, 451, 451, 451},
+		},
+		{
+			name:  "After and Times",
+			fault: smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, After: 2, Times: 1},
+			to:    []string{"a@example.net", "a@example.net", "a@example.net", "a@example.net", "a@example.net"},
+			want:  []int{0, 0, 451, 0, 0},
+		},
+		{
+			name:  "Times alone",
+			fault: smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, Times: 2},
+			to:    []string{"a@example.net", "a@example.net", "a@example.net", "a@example.net", "a@example.net"},
+			want:  []int{451, 451, 0, 0, 0},
+		},
+		{
+			// Only the tries for the address count.
+			name:  "After with Addr",
+			fault: smtptest.Fault{At: smtptest.AtRcpt, Addr: "b@example.net", Reply: refusal, After: 1},
+			to:    []string{"b@example.net", "a@example.net", "a@example.net", "b@example.net", "a@example.net"},
+			want:  []int{0, 0, 0, 554, 0},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := startInject(nil, false, tc.fault)
+				defer srv.Close()
+
+				c := srv.Dial()
+				defer func() { _ = c.Close() }()
+
+				var got []int
+				for _, to := range tc.to {
+					got = append(got, replyCode(sendMessage(c, to)))
+					if err := c.Reset(); err != nil {
+						t.Fatalf("RSET: %v", err)
+					}
+				}
+
+				if !equalInts(got, tc.want) {
+					t.Errorf("reply codes: got %v, want %v (0 is no error)", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
 // TestInjectAddr refuses one recipient and takes another one on the same
 // message.
 func TestInjectAddr(t *testing.T) {
@@ -312,6 +376,11 @@ func TestInjectPanics(t *testing.T) {
 			name:  "a negative Times",
 			fault: smtptest.Fault{At: smtptest.AtRcpt, Times: -1},
 			want:  "smtptest: Inject: fault 0: field Times is -1, want zero or more",
+		},
+		{
+			name:  "a negative After",
+			fault: smtptest.Fault{At: smtptest.AtRcpt, After: -1},
+			want:  "smtptest: Inject: fault 0: field After is -1, want zero or more",
 		},
 	}
 
