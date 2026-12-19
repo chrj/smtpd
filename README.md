@@ -148,6 +148,7 @@ type Middleware struct {
     Verify             func(ctx, peer, name) (ctx, Verification, error)
     Handler            Handler                              // pre-deliver stage
     Reset              func(ctx, peer) ctx
+    Trace              func(ctx, peer, line TraceLine)      // every command and reply line
     Disconnect         func(ctx, peer, err error)
 }
 ```
@@ -175,6 +176,28 @@ At the `DEBUG` level the server writes each command it receives and each reply
 it sends. It does not write the message itself, or a line whose verb it does
 not know. The credentials of an `AUTH` command do not go to the log: the
 server keeps the verb and the mechanism, and replaces the rest.
+
+### Trace
+
+A `Trace` hook gets each command that the server reads, and each line of each
+reply that it writes, in the order of the session. A `TraceLine` holds the
+line as it went over the connection, without its CRLF, and `FromClient` says
+which side sent it. Use it to keep a transcript of a session, for a test or
+for an audit:
+
+```go
+srv.Use(smtpd.Middleware{
+    Trace: func(ctx context.Context, peer smtpd.Peer, line smtpd.TraceLine) {
+        if line.FromClient {
+            audit.Command(peer.Addr, line.Text)
+        }
+    },
+})
+```
+
+`Trace` sees what the log sees: no octets of a message, and no credentials of
+`AUTH`. A panic in a `Trace` hook goes to the log, and the session and the
+hooks after it go on.
 
 ```
 level=DEBUG msg=received peer=10.0.0.7:52344 line="AUTH PLAIN [redacted]"
