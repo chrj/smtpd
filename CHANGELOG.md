@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error reply, a delay before the reply, or both, at one phase of a session.
   `Times` limits a fault to a number of tries, for a test of the retries of a
   client, and `Addr` limits a fault to one sender or recipient.
+- `smtptest.Fault.After` lets a number of tries pass before a fault applies.
+  With `Times`, a fault applies to a range of tries, such as the third
+  message on a connection that a client keeps.
 
 ### Fixed
 
