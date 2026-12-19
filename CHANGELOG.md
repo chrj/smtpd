@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   session, and `Session.Commands` gives the commands alone. A test can check
   whether a client sent `QUIT`, or `RSET` after an error.
 
+- `smtpd.ErrDropConnection`: a hook or a handler that returns it, or an
+  error that wraps it, makes the server close the connection without a
+  reply. The `Disconnect` hooks get the error. In a test of a client, it
+  stands for a connection that breaks, such as after the end of a message and
+  before the reply to it.
+
 ### Changed
 
 - A hook or a handler that answers with an `smtpd.Error` with the code 421

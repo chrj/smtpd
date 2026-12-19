@@ -163,6 +163,11 @@ the meaning "closing transmission channel", so the server closes the
 connection after the reply, as it does after a 421 of its own. In LMTP, every
 recipient gets its reply first.
 
+To close the connection without a reply, return `smtpd.ErrDropConnection`, or
+an error that wraps it. The server writes no reply to the command, and the
+`Disconnect` hooks get the error. The server does not write it to the log as
+a fault.
+
 ### Context flow
 
 Each accepted connection gets its own `context.Context`, derived from
@@ -1580,6 +1585,23 @@ defer srv.Close()
 
 A `Reply` with the code 421 also ends the session after the command, so a
 test can check how a client handles a server that shuts down in the middle.
+A `Reply` of `smtpd.ErrDropConnection` closes the connection with no reply
+at all.
+
+A client must also handle a connection that breaks after the end of a
+message and before the reply. It cannot know whether the message arrived. A
+handler that records the message and then drops the connection makes that
+case:
+
+```go
+srv := smtptest.NewUnstartedServer(func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+    ctx, err := rec.Handler(ctx, peer, env)
+    if err != nil {
+        return ctx, err
+    }
+    return ctx, smtpd.ErrDropConnection
+})
+```
 
 `Times` counts over all the sessions of the server, so a client that retries
 on a new connection still reaches the third try. A `Reply` that is not an
