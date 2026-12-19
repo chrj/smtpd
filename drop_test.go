@@ -417,3 +417,41 @@ func TestDropConnectionBDATHandlerBetweenCommands(t *testing.T) {
 		}
 	})
 }
+
+// TestDropConnectionLogsTheFaultsOfOtherLMTPRecipients covers an LMTP handler
+// that drops the connection for one recipient and gives another one a fault.
+// The drop comes before the replies, where the errors of the recipients
+// reach the log, so the fault must reach it before the drop.
+func TestDropConnectionLogsTheFaultsOfOtherLMTPRecipients(t *testing.T) {
+	t.Parallel()
+
+	fault := errors.New("the mailbox store is down")
+
+	var out syncBuffer
+	ts := runserver(t, &smtpd.Server{
+		LMTP:   true,
+		Logger: slog.New(slog.NewTextHandler(&out, nil)),
+		Handler: func(ctx context.Context, _ smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+			if err := env.RejectRecipient(0, fault); err != nil {
+				return ctx, err
+			}
+			if err := env.RejectRecipient(1, smtpd.ErrDropConnection); err != nil {
+				return ctx, err
+			}
+			return ctx, nil
+		},
+	})
+
+	c := dialRaw(t, ts.Addr)
+	openLMTP(t, c, "one@example.net", "two@example.net")
+	if reply := c.send("DATA"); !strings.HasPrefix(reply, "354") {
+		t.Fatalf("DATA reply = %q, want 354", reply)
+	}
+	c.write([]byte("body\r\n.\r\n"))
+	expectClosed(t, c)
+	_ = sessionErr(t, ts)
+
+	if !strings.Contains(out.String(), fault.Error()) {
+		t.Errorf("the log does not hold %q:\n%s", fault, out.String())
+	}
+}
