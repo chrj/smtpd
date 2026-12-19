@@ -325,6 +325,10 @@ func (s *session) handleBDAT(ctx context.Context, cmd *command) context.Context 
 			logHookError(ctx, err)
 			s.chunk.failure = err
 		}
+
+		// DataTimeout bounds the transfer of the chunk, and not the hooks,
+		// which can take time of their own. So it starts again after them.
+		_ = s.conn.SetDeadline(time.Now().Add(s.server.DataTimeout))
 	}
 
 	if refusal := s.chunkRefusal(size); refusal != nil {

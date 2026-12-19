@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Times` limits a fault to a number of tries, for a test of the retries of a
   client, and `Addr` limits a fault to one sender or recipient.
 
+### Fixed
+
+- The first `BDAT` chunk of a message gets the whole of `DataTimeout` after
+  the `CheckDataPreflight` hooks. Before, the time of the hooks counted
+  against it. A hook that took longer than `DataTimeout` made the server
+  answer `451` and close the session, when part of the chunk still had to
+  arrive. A `DATA` message was not affected.
+
 ## [2.8.0] - 2026-12-18
 
 ### Added
