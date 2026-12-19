@@ -33,7 +33,8 @@ type Session struct {
 // whether it used STARTTLS, and whether it closed them. A client that sends
 // several messages on one connection gives one session. A client that leaves
 // a connection open gives a session only at Close, and its Err wraps
-// net.ErrClosed.
+// net.ErrClosed. To count the connections of a client, call Close first:
+// after Close, every session ended.
 func (s *Server) Sessions() []Session {
 	return s.sessions.all()
 }
@@ -41,6 +42,8 @@ func (s *Server) Sessions() []Session {
 // WaitSessions waits until at least n sessions ended, and returns a copy of
 // them, as Sessions does. A session ends after the client is gone, so a test
 // that checks a client right after it closed its connection waits for this.
+// Other sessions can still be open when it returns, so it does not give the
+// final count of the connections of a client. Sessions after Close does.
 //
 // WaitSessions returns an error when ctx ends first. The error says how many
 // sessions ended, and it wraps the error of ctx.

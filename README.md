@@ -1408,22 +1408,27 @@ The server records each session when it ends. `Sessions` gives them, and
 `WaitSessions` waits until a number of them ended. A `Session` holds the
 `Peer` at the end, with the HELO name, the user name and the TLS state, and
 the error that ended it. Use them to check what a client did with its
-connections:
+connections.
+
+To count the connections of a client, call `Close` first. After `Close`,
+every session ended, so the count is final:
 
 ```go
 mailer.SendAll(threeMessages) // the client under test
+srv.Close()
 
-sessions, err := srv.WaitSessions(ctx, 1)
-if err != nil {
-    t.Fatalf("wait for the session: %v", err)
-}
+sessions := srv.Sessions()
 if len(sessions) != 1 {
-    t.Errorf("the client opened %d connections, want 1", len(sessions))
+    t.Fatalf("the client opened %d connections, want 1", len(sessions))
 }
 if sessions[0].Peer.TLS == nil {
     t.Error("the client did not use STARTTLS")
 }
 ```
+
+`WaitSessions` returns as soon as a number of sessions ended, and other
+sessions can still be open then. Use it to wait for a session that must end,
+such as after the client closed its connection.
 
 `Err` is nil when the session ended between two commands. The server reads a
 close there as a clean end, so `Err` does not tell whether the client sent
