@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Times` limits a fault to a number of tries, for a test of the retries of a
   client, and `Addr` limits a fault to one sender or recipient.
 
+### Changed
+
+- A hook or a handler that answers with an `smtpd.Error` with the code 421
+  ends the session after the command. RFC 5321 gives 421 the meaning
+  "closing transmission channel", and the server's own 421 replies already
+  ended the session. In LMTP, every recipient gets its reply first.
+
+  **This changes behavior.** Before, the session went on after such a reply.
+  A hook that answers 421 and expects more commands on the same connection
+  must answer with another code, such as 451.
+
 ### Fixed
 
 - The first `BDAT` chunk of a message gets the whole of `DataTimeout` after
