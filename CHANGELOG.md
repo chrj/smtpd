@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds the line without its CRLF, and a command without the white space at
   its ends. The server replaces the credentials of `AUTH`, as in the log, and
   contains a panic in the hook.
+- `smtptest.Session.Transcript` holds each command and each reply line of a
+  session, and `Session.Commands` gives the commands alone. A test can check
+  whether a client sent `QUIT`, or `RSET` after an error.
 
 ### Changed
 
