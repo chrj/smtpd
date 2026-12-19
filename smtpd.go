@@ -222,6 +222,19 @@ type Middleware struct {
 	// returns an error ends the phase.
 	Verify func(ctx context.Context, peer Peer, name string) (context.Context, Verification, error)
 
+	// Trace runs for each command that the server reads, and for each line of
+	// each reply that it writes, in the order of the session. It sees the
+	// session and does not change it. Use it to keep a transcript, such as
+	// for a test of a client or for an audit.
+	//
+	// The server does not give the octets of a message, or the lines of an
+	// AUTH exchange after a 334 reply, to Trace. It replaces the credentials
+	// of AUTH and a line whose verb it does not know, as it does in the log.
+	//
+	// The server recovers a panic in a Trace hook and writes it to the log,
+	// and the session goes on. The hooks after it still run.
+	Trace func(ctx context.Context, peer Peer, line TraceLine)
+
 	// Disconnect runs exactly once per session, after the final reply is
 	// flushed and before the underlying connection is closed. err is nil
 	// when the session ended cleanly (QUIT or server shutdown) and non-nil
@@ -447,6 +460,7 @@ type Server struct {
 	verifiers          []func(ctx context.Context, peer Peer, name string) (context.Context, Verification, error)
 	resetters          []func(ctx context.Context, peer Peer) context.Context
 	disconnecters      []func(ctx context.Context, peer Peer, err error)
+	tracers            []func(ctx context.Context, peer Peer, line TraceLine)
 
 	mu         sync.Mutex
 	listener   net.Listener
@@ -489,6 +503,9 @@ func (srv *Server) Use(m Middleware) *Server {
 	}
 	if m.Disconnect != nil {
 		srv.disconnecters = append(srv.disconnecters, m.Disconnect)
+	}
+	if m.Trace != nil {
+		srv.tracers = append(srv.tracers, m.Trace)
 	}
 	return srv
 }
