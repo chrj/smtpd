@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of each reply that it writes, in the order of the session. A `TraceLine`
   holds the line as it went over the connection. The server replaces the
   credentials of `AUTH`, as in the log, and contains a panic in the hook.
+- `smtptest.Session.Transcript` holds each command and each reply line of a
+  session, and `Session.Commands` gives the commands alone. A test can check
+  whether a client sent `QUIT`, or `RSET` after an error.
 
 ### Fixed
 
