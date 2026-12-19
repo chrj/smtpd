@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/mail"
 	"slices"
-	"sync"
 
 	"github.com/chrj/smtpd/v2"
 )
@@ -44,12 +43,7 @@ func (m Message) Parse() (*mail.Message, error) {
 //	srv := smtptest.NewSTARTTLSServer(rec.Handler)
 //	defer srv.Close()
 type Recorder struct {
-	mu       sync.Mutex
-	messages []Message
-
-	// arrived closes when a message arrives, and the next wait makes a new
-	// one. It is nil while nothing waits, so the zero value is ready to use.
-	arrived chan struct{}
+	messages list[Message]
 }
 
 // Handler records the envelope and accepts the message. It reads the body
@@ -67,26 +61,19 @@ func (r *Recorder) Handler(ctx context.Context, peer smtpd.Peer, env *smtpd.Enve
 
 	env.Data = io.NopCloser(bytes.NewReader(data))
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	r.messages = append(r.messages, Message{
+	r.messages.add(Message{
 		Sender:     env.Sender,
 		Recipients: slices.Clone(env.Recipients),
 		Data:       data,
 		Peer:       peer,
 	})
-	r.signal()
 
 	return ctx, nil
 }
 
 // Messages returns a copy of the messages in the order of delivery.
 func (r *Recorder) Messages() []Message {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	return slices.Clone(r.messages)
+	return r.messages.all()
 }
 
 // Wait waits until the Recorder holds at least n messages, and returns a copy
@@ -101,48 +88,14 @@ func (r *Recorder) Messages() []Message {
 // channel that Wait waits on is made at the first call that needs it, and a
 // bubble controls only the channels that were made inside it.
 func (r *Recorder) Wait(ctx context.Context, n int) ([]Message, error) {
-	for {
-		r.mu.Lock()
-		got := len(r.messages)
-		if got >= n {
-			messages := slices.Clone(r.messages)
-			r.mu.Unlock()
-			return messages, nil
-		}
-
-		// The count comes first. A message can arrive as ctx ends, and the
-		// select below then takes either case. The look at the count on the
-		// next pass keeps such a message.
-		if err := ctx.Err(); err != nil {
-			r.mu.Unlock()
-			return nil, fmt.Errorf("smtptest: wait for messages: %d of %d arrived before the context ended: %w", got, n, err)
-		}
-
-		if r.arrived == nil {
-			r.arrived = make(chan struct{})
-		}
-		arrived := r.arrived
-		r.mu.Unlock()
-
-		select {
-		case <-arrived:
-		case <-ctx.Done():
-		}
+	messages, got, err := r.messages.wait(ctx, n)
+	if err != nil {
+		return nil, fmt.Errorf("smtptest: wait for messages: %d of %d arrived before the context ended: %w", got, n, err)
 	}
-}
-
-// signal wakes every Wait. The caller holds mu.
-func (r *Recorder) signal() {
-	if r.arrived != nil {
-		close(r.arrived)
-		r.arrived = nil
-	}
+	return messages, nil
 }
 
 // Reset removes every message that the Recorder holds.
 func (r *Recorder) Reset() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	r.messages = nil
+	r.messages.reset()
 }

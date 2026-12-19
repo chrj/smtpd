@@ -1402,6 +1402,42 @@ if got := msg.Header.Get("Subject"); got != "Welcome" {
 When the context ends first, the error of `Wait` says how many messages
 arrived. Inside a `testing/synctest` bubble, `Wait` waits on the fake clock.
 
+### Sessions
+
+The server records each session when it ends. `Sessions` gives them, and
+`WaitSessions` waits until a number of them ended. A `Session` holds the
+`Peer` at the end, with the HELO name, the user name and the TLS state, and
+the error that ended it. Use them to check what a client did with its
+connections.
+
+To count the connections of a client, call `Close` first. After `Close`,
+every session ended, so the count is final:
+
+```go
+mailer.SendAll(threeMessages) // the client under test
+srv.Close()
+
+sessions := srv.Sessions()
+if len(sessions) != 1 {
+    t.Fatalf("the client opened %d connections, want 1", len(sessions))
+}
+if sessions[0].Peer.TLS == nil {
+    t.Error("the client did not use STARTTLS")
+}
+```
+
+`WaitSessions` returns as soon as a number of sessions ended, and other
+sessions can still be open then. Use it to wait for a session that must end,
+such as after the client closed its connection.
+
+`Err` is nil when the session ended between two commands. The server reads a
+close there as a clean end, so `Err` does not tell whether the client sent
+QUIT. A session that a client left open ends only at `Close`, and its `Err`
+then wraps `net.ErrClosed`.
+
+The `Start` methods add a `Disconnect` hook to `Config` for this, after the
+middleware of the test.
+
 ### Dial
 
 `Dial` opens a connection and returns a `*smtp.Client` that completed the
