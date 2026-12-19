@@ -275,11 +275,12 @@ func TestInjectAfter(t *testing.T) {
 			want:  []int{0, 0, 451, 451, 451},
 		},
 		{
-			// Only the tries for the address count.
+			// Only the tries for the address count. If the two tries for a
+			// counted, the fourth try would get the refusal.
 			name:  "After with Addr",
-			fault: smtptest.Fault{At: smtptest.AtRcpt, Addr: "b@example.net", Reply: refusal, After: 1},
-			to:    []string{"b@example.net", "a@example.net", "a@example.net", "b@example.net", "a@example.net"},
-			want:  []int{0, 0, 0, 554, 0},
+			fault: smtptest.Fault{At: smtptest.AtRcpt, Addr: "b@example.net", Reply: refusal, After: 2},
+			to:    []string{"b@example.net", "a@example.net", "a@example.net", "b@example.net", "b@example.net"},
+			want:  []int{0, 0, 0, 0, 554},
 		},
 	}
 
@@ -313,6 +314,42 @@ func TestInjectAfter(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestInjectAfterCountsTheTriesThatReachTheFault puts two faults at one
+// phase. The first refuses the first message. That try does not reach the
+// second fault, so it does not count for the After of the second one: the
+// second message passes, and the third gets the refusal of the second fault.
+func TestInjectAfterCountsTheTriesThatReachTheFault(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tempfail := smtpd.Error{Code: 451, Enhanced: smtpd.EnhancedCode{4, 3, 0}, Message: "Try again later"}
+
+		srv := startInject(nil, false,
+			smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, Times: 1},
+			smtptest.Fault{At: smtptest.AtMessage, Reply: refusal, After: 1},
+		)
+		defer srv.Close()
+
+		c := srv.Dial()
+		defer func() { _ = c.Close() }()
+
+		var got []int
+		for range 3 {
+			err := sendMessage(c, "recipient@example.net")
+			code := replyCode(err)
+			if err != nil && code == 0 {
+				t.Fatalf("send: %v, want an SMTP reply or no error", err)
+			}
+			got = append(got, code)
+			if err := c.Reset(); err != nil {
+				t.Fatalf("RSET: %v", err)
+			}
+		}
+
+		if want := []int{451, 0, 554}; !equalInts(got, want) {
+			t.Errorf("reply codes: got %v, want %v (0 is no error)", got, want)
+		}
+	})
 }
 
 // TestInjectAddr refuses one recipient and takes another one on the same
