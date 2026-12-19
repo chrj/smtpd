@@ -3,6 +3,7 @@ package smtpd_test
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -196,6 +197,127 @@ func TestTraceRedactsCredentials(t *testing.T) {
 			}
 			if !reflect.DeepEqual(commands, tc.want) {
 				t.Errorf("commands: got %q, want %q", commands, tc.want)
+			}
+		})
+	}
+}
+
+// TestTraceKeepsOutCredentialsAndMessages covers sessions that carry secrets
+// and messages: an accepted AUTH with its credentials on lines after a 334,
+// and a message in DATA and in BDAT. Trace gets the commands, the prompts and
+// the replies, and none of the credentials and none of the message.
+func TestTraceKeepsOutCredentialsAndMessages(t *testing.T) {
+	t.Parallel()
+
+	user := base64.StdEncoding.EncodeToString([]byte("joe"))
+	pass := base64.StdEncoding.EncodeToString([]byte("secret"))
+	plain := base64.StdEncoding.EncodeToString([]byte("\x00joe\x00secret"))
+	body := "Subject: private\r\n\r\nthe text of the message\r\n"
+
+	secrets := []string{user, pass, plain, "secret", "private", "the text of the message"}
+
+	tests := []struct {
+		name string
+		// session drives the client after EHLO and before QUIT.
+		session      func(c *rawClient)
+		wantCommands []string
+		// wantReplies are lines that the trace must hold.
+		wantReplies []string
+	}{
+		{
+			name: "AUTH PLAIN after a 334",
+			session: func(c *rawClient) {
+				c.send("AUTH PLAIN")
+				c.send("%s", plain)
+			},
+			wantCommands: []string{"EHLO client.example.org", "AUTH PLAIN", "QUIT"},
+			wantReplies:  []string{"235 2.7.0 OK, you are now authenticated"},
+		},
+		{
+			name: "AUTH LOGIN after a 334",
+			session: func(c *rawClient) {
+				c.send("AUTH LOGIN")
+				c.send("%s", user)
+				c.send("%s", pass)
+			},
+			wantCommands: []string{"EHLO client.example.org", "AUTH LOGIN", "QUIT"},
+			wantReplies:  []string{"334 VXNlcm5hbWU6", "334 UGFzc3dvcmQ6", "235 2.7.0 OK, you are now authenticated"},
+		},
+		{
+			name: "DATA",
+			session: func(c *rawClient) {
+				c.send("MAIL FROM:<sender@example.org>")
+				c.send("RCPT TO:<recipient@example.net>")
+				c.send("DATA")
+				c.send("%s.", body)
+			},
+			wantCommands: []string{
+				"EHLO client.example.org",
+				"MAIL FROM:<sender@example.org>",
+				"RCPT TO:<recipient@example.net>",
+				"DATA",
+				"QUIT",
+			},
+			wantReplies: []string{"250 2.0.0 Thank you."},
+		},
+		{
+			name: "BDAT",
+			session: func(c *rawClient) {
+				c.send("MAIL FROM:<sender@example.org>")
+				c.send("RCPT TO:<recipient@example.net>")
+				c.write([]byte(fmt.Sprintf("BDAT %d LAST\r\n%s", len(body), body)))
+				c.line()
+			},
+			wantCommands: []string{
+				"EHLO client.example.org",
+				"MAIL FROM:<sender@example.org>",
+				"RCPT TO:<recipient@example.net>",
+				fmt.Sprintf("BDAT %d LAST", len(body)),
+				"QUIT",
+			},
+			wantReplies: []string{fmt.Sprintf("250 2.0.0 Message OK, %d octets received", len(body))},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec := &traceRecorder{}
+			ts := runserver(t, &smtpd.Server{
+				Hostname:          "mx.example.org",
+				AllowInsecureAuth: true,
+				Logger:            testLogger(t),
+			}, acceptAuth(), rec.middleware())
+
+			c := dialRaw(t, ts.Addr)
+			c.send("EHLO client.example.org")
+			tc.session(c)
+			c.send("QUIT")
+			waitSessionEnd(t, ts)
+
+			var commands []string
+			replies := map[string]bool{}
+			for _, l := range rec.all() {
+				if l.FromClient {
+					commands = append(commands, l.Text)
+				} else {
+					replies[l.Text] = true
+				}
+				for _, secret := range secrets {
+					if strings.Contains(l.Text, secret) {
+						t.Errorf("trace line %q holds %q", l.Text, secret)
+					}
+				}
+			}
+
+			if !reflect.DeepEqual(commands, tc.wantCommands) {
+				t.Errorf("commands: got %q, want %q", commands, tc.wantCommands)
+			}
+			for _, want := range tc.wantReplies {
+				if !replies[want] {
+					t.Errorf("the trace has no reply %q", want)
+				}
 			}
 		})
 	}
