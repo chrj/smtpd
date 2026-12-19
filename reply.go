@@ -35,12 +35,13 @@ func (s *session) replyEnhanced(ctx context.Context, code int, enhanced Enhanced
 		slog.String("message", message),
 	)
 
-	if status == "" {
-		_, _ = fmt.Fprintf(s.writer, "%d %s\r\n", code, message)
-		return s.flush(ctx)
+	line := fmt.Sprintf("%d %s", code, message)
+	if status != "" {
+		line = fmt.Sprintf("%d %s %s", code, status, message)
 	}
+	s.server.trace(ctx, s.peer, TraceLine{Text: line})
 
-	_, _ = fmt.Fprintf(s.writer, "%d %s %s\r\n", code, status, message)
+	_, _ = fmt.Fprintf(s.writer, "%s\r\n", line)
 	return s.flush(ctx)
 }
 
@@ -63,7 +64,9 @@ func (s *session) replyMultiline(ctx context.Context, code int, first string, re
 			slog.Int("code", code),
 			slog.String("message", line),
 		)
-		_, _ = fmt.Fprintf(s.writer, "%d-%s\r\n", code, line)
+		line = fmt.Sprintf("%d-%s", code, line)
+		s.server.trace(ctx, s.peer, TraceLine{Text: line})
+		_, _ = fmt.Fprintf(s.writer, "%s\r\n", line)
 	}
 
 	return s.replyEnhanced(ctx, code, EnhancedCode{}, lines[len(lines)-1])
