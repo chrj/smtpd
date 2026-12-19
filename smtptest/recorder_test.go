@@ -3,9 +3,12 @@ package smtptest_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/chrj/smtpd/v2"
 	"github.com/chrj/smtpd/v2/smtptest"
@@ -129,5 +132,148 @@ func TestRecorderAsMiddleware(t *testing.T) {
 	}
 	if got := rec.Messages(); len(got) != 1 || string(got[0].Data) != want {
 		t.Errorf("recorded messages: got %d, want 1 with the same body", len(got))
+	}
+}
+
+// TestRecorderWait records messages from a goroutine, at times of the fake
+// clock of a synctest bubble, and waits for them.
+func TestRecorderWait(t *testing.T) {
+	tests := []struct {
+		name string
+		// arrivals holds the time at which each message arrives.
+		arrivals  []time.Duration
+		n         int
+		timeout   time.Duration
+		wantErr   string
+		wantN     int
+		wantAfter time.Duration
+	}{
+		{
+			name:      "the messages are there already",
+			arrivals:  []time.Duration{0, 0},
+			n:         2,
+			timeout:   time.Minute,
+			wantN:     2,
+			wantAfter: 0,
+		},
+		{
+			name:      "the messages arrive later",
+			arrivals:  []time.Duration{time.Second, time.Minute},
+			n:         2,
+			timeout:   time.Hour,
+			wantN:     2,
+			wantAfter: time.Minute,
+		},
+		{
+			name:      "more messages than n",
+			arrivals:  []time.Duration{0, 0, 0},
+			n:         2,
+			timeout:   time.Minute,
+			wantN:     3,
+			wantAfter: 0,
+		},
+		{
+			name:      "the context ends first",
+			arrivals:  []time.Duration{time.Second},
+			n:         2,
+			timeout:   time.Minute,
+			wantErr:   "smtptest: wait for 2 messages: 1 arrived before the context ended: context deadline exceeded",
+			wantAfter: time.Minute,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rec := &smtptest.Recorder{}
+
+				go func() {
+					start := time.Now()
+					for i, at := range tc.arrivals {
+						time.Sleep(at - time.Since(start))
+						record(t, rec, fmt.Sprintf("sender%d@example.org", i))
+					}
+				}()
+				synctest.Wait()
+
+				ctx, cancel := context.WithTimeout(t.Context(), tc.timeout)
+				defer cancel()
+
+				start := time.Now()
+				messages, err := rec.Wait(ctx, tc.n)
+
+				if got := time.Since(start); got != tc.wantAfter {
+					t.Errorf("Wait returned after %v, want %v", got, tc.wantAfter)
+				}
+				if tc.wantErr != "" {
+					if err == nil || err.Error() != tc.wantErr {
+						t.Fatalf("Wait: got %v, want %q", err, tc.wantErr)
+					}
+					if !errors.Is(err, context.DeadlineExceeded) {
+						t.Errorf("Wait: got %v, want an error that wraps %v", err, context.DeadlineExceeded)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("Wait: %v", err)
+				}
+				if len(messages) != tc.wantN {
+					t.Fatalf("Wait returned %d messages, want %d", len(messages), tc.wantN)
+				}
+				for i, m := range messages {
+					if want := fmt.Sprintf("sender%d@example.org", i); m.Sender != want {
+						t.Errorf("message %d: Sender %q, want %q", i, m.Sender, want)
+					}
+				}
+			})
+		})
+	}
+}
+
+// record gives the Recorder one message from sender.
+func record(t *testing.T, rec *smtptest.Recorder, sender string) {
+	env := &smtpd.Envelope{
+		Sender:     sender,
+		Recipients: []string{"recipient@example.net"},
+		Data:       io.NopCloser(strings.NewReader("Subject: test\r\n\r\nbody\r\n")),
+	}
+	if _, err := rec.Handler(context.Background(), smtpd.Peer{}, env); err != nil {
+		t.Errorf("Handler: %v", err)
+	}
+}
+
+func TestMessageParse(t *testing.T) {
+	m := smtptest.Message{
+		Sender: "sender@example.org",
+		Data:   []byte("Subject: hello\r\nFrom: Sender <sender@example.org>\r\n\r\nThe body.\r\n"),
+	}
+
+	msg, err := m.Parse()
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if got := msg.Header.Get("Subject"); got != "hello" {
+		t.Errorf("Subject: got %q, want %q", got, "hello")
+	}
+	if got := msg.Header.Get("From"); got != "Sender <sender@example.org>" {
+		t.Errorf("From: got %q, want %q", got, "Sender <sender@example.org>")
+	}
+
+	body, err := io.ReadAll(msg.Body)
+	if err != nil {
+		t.Fatalf("read the body: %v", err)
+	}
+	if string(body) != "The body.\r\n" {
+		t.Errorf("body: got %q, want %q", body, "The body.\r\n")
+	}
+}
+
+func TestMessageParseMalformed(t *testing.T) {
+	m := smtptest.Message{Sender: "sender@example.org", Data: []byte("no header here\r\n")}
+
+	_, err := m.Parse()
+	want := `smtptest: parse the message from <sender@example.org>: malformed header line: "no header here"`
+	if err == nil || err.Error() != want {
+		t.Errorf("Parse: got %v, want %q", err, want)
 	}
 }

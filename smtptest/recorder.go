@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/mail"
 	"slices"
 	"sync"
 
@@ -22,6 +23,17 @@ type Message struct {
 	Peer smtpd.Peer
 }
 
+// Parse reads Data as an Internet message of RFC 5322, with net/mail. The
+// Header of the result gives fields such as Subject and From, and its Body
+// reads the body. A message with MIME parts needs mime/multipart as well.
+func (m Message) Parse() (*mail.Message, error) {
+	msg, err := mail.ReadMessage(bytes.NewReader(m.Data))
+	if err != nil {
+		return nil, fmt.Errorf("smtptest: parse the message from <%s>: %w", m.Sender, err)
+	}
+	return msg, nil
+}
+
 // Recorder is an smtpd.Handler that keeps the messages that it receives, so
 // a test can read back what the client sent. The zero value is ready to use,
 // and it is safe for concurrent sessions.
@@ -34,6 +46,10 @@ type Message struct {
 type Recorder struct {
 	mu       sync.Mutex
 	messages []Message
+
+	// arrived closes when a message arrives, and the next wait makes a new
+	// one. It is nil while nothing waits, so the zero value is ready to use.
+	arrived chan struct{}
 }
 
 // Handler records the envelope and accepts the message. It reads the body
@@ -60,6 +76,7 @@ func (r *Recorder) Handler(ctx context.Context, peer smtpd.Peer, env *smtpd.Enve
 		Data:       data,
 		Peer:       peer,
 	})
+	r.signal()
 
 	return ctx, nil
 }
@@ -70,6 +87,48 @@ func (r *Recorder) Messages() []Message {
 	defer r.mu.Unlock()
 
 	return slices.Clone(r.messages)
+}
+
+// Wait waits until the Recorder holds at least n messages, and returns a copy
+// of them in the order of delivery. Use it for a client that sends from a
+// goroutine of its own, such as a mail queue, in the place of a loop that
+// sleeps and looks.
+//
+// Wait returns an error when ctx ends first. The error says how many messages
+// arrived, and it wraps the error of ctx.
+//
+// Inside a testing/synctest bubble, use the Recorder in that bubble only. The
+// channel that Wait waits on is made at the first call that needs it, and a
+// bubble controls only the channels that were made inside it.
+func (r *Recorder) Wait(ctx context.Context, n int) ([]Message, error) {
+	for {
+		r.mu.Lock()
+		got := len(r.messages)
+		if got >= n {
+			messages := slices.Clone(r.messages)
+			r.mu.Unlock()
+			return messages, nil
+		}
+		if r.arrived == nil {
+			r.arrived = make(chan struct{})
+		}
+		arrived := r.arrived
+		r.mu.Unlock()
+
+		select {
+		case <-arrived:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("smtptest: wait for %d messages: %d arrived before the context ended: %w", n, got, ctx.Err())
+		}
+	}
+}
+
+// signal wakes every Wait. The caller holds mu.
+func (r *Recorder) signal() {
+	if r.arrived != nil {
+		close(r.arrived)
+		r.arrived = nil
+	}
 }
 
 // Reset removes every message that the Recorder holds.

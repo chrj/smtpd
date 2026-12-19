@@ -1,8 +1,11 @@
 package smtptest_test
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"net/smtp"
+	"time"
 
 	"github.com/chrj/smtpd/v2/smtptest"
 )
@@ -47,4 +50,37 @@ func ExampleServer() {
 	// sender@example.org
 	// [recipient@example.net]
 	// true
+}
+
+// ExampleRecorder_Wait waits for a message that the client sends from a
+// goroutine of its own, as a mail queue does, and reads its subject.
+func ExampleRecorder_Wait() {
+	rec := &smtptest.Recorder{}
+	srv := smtptest.NewServer(rec.Handler)
+	defer srv.Close()
+
+	go func() {
+		err := smtp.SendMail(srv.Addr, nil, "sender@example.org", []string{"recipient@example.net"},
+			[]byte("Subject: hello\r\n\r\nThe body.\r\n"))
+		if err != nil {
+			log.Printf("send the message: %v", err)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	messages, err := rec.Wait(ctx, 1)
+	if err != nil {
+		log.Fatalf("wait for the message: %v", err)
+	}
+
+	msg, err := messages[0].Parse()
+	if err != nil {
+		log.Fatalf("parse the message: %v", err)
+	}
+	fmt.Println(msg.Header.Get("Subject"))
+
+	// Output:
+	// hello
 }
