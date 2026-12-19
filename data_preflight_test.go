@@ -3,10 +3,14 @@ package smtpd_test
 import (
 	"context"
 	"errors"
+	"io"
+	"net/textproto"
 	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/chrj/smtpd/v2"
 )
@@ -342,4 +346,69 @@ func TestDataPreflightRefusalInLMTP(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDataPreflightSlowHookLeavesTheChunkItsTime covers a CheckDataPreflight
+// hook that takes longer than DataTimeout, at the first BDAT chunk. Part of
+// the chunk is still on the way when the hook returns. DataTimeout bounds the
+// transfer of the chunk and not the hook, so the chunk still arrives.
+func TestDataPreflightSlowHookLeavesTheChunkItsTime(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		got := make(chan message, 1)
+		ts := runPipeServer(t, &smtpd.Server{
+			DataTimeout: time.Minute,
+			Logger:      testLogger(t),
+			Handler:     captureMessage(got),
+		}, smtpd.Middleware{
+			CheckDataPreflight: func(ctx context.Context, _ smtpd.Peer, _ *smtpd.Envelope) (context.Context, error) {
+				select {
+				case <-time.After(2 * time.Minute):
+				case <-ctx.Done():
+				}
+				return ctx, nil
+			},
+		})
+
+		conn := dialPipe(t, ts)
+		defer func() { _ = conn.Close() }()
+
+		tp := textproto.NewConn(conn)
+		for _, step := range []struct {
+			cmd  string
+			code int
+		}{
+			{"", 220},
+			{"EHLO localhost", 250},
+			{"MAIL FROM:<sender@example.org>", 250},
+			{"RCPT TO:<recipient@example.net>", 250},
+		} {
+			if step.cmd != "" {
+				if err := tp.PrintfLine("%s", step.cmd); err != nil {
+					t.Fatalf("send %q: %v", step.cmd, err)
+				}
+			}
+			if _, _, err := tp.ReadResponse(step.code); err != nil {
+				t.Fatalf("reply to %q: %v", step.cmd, err)
+			}
+		}
+
+		// The first half of the chunk comes with the command, and the second
+		// half after the hook returned.
+		if _, err := io.WriteString(conn, "BDAT 10 LAST\r\n12345"); err != nil {
+			t.Fatalf("write the first half: %v", err)
+		}
+		time.Sleep(2*time.Minute + time.Second)
+		if _, err := io.WriteString(conn, "67890"); err != nil {
+			t.Fatalf("write the second half: %v", err)
+		}
+
+		if _, msg, err := tp.ReadResponse(250); err != nil {
+			t.Fatalf("reply to BDAT LAST: %v (%s)", err, msg)
+		}
+		if m := <-got; m.body != "1234567890" {
+			t.Errorf("body = %q, want %q", m.body, "1234567890")
+		}
+	})
 }
