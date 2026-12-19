@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sessions that ended, each with the `Peer` at its end and the error that
   ended it. A test can check how many connections a client opened, whether it
   used STARTTLS, and whether it left a connection open.
+- `smtptest.Inject` returns a middleware that applies `smtptest.Fault`s: an
+  error reply, a delay before the reply, or both, at one phase of a session.
+  `Times` limits a fault to a number of tries, for a test of the retries of a
+  client, and `Addr` limits a fault to one sender or recipient.
 
 ## [2.8.0] - 2026-12-18
 

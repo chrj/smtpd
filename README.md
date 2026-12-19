@@ -1497,7 +1497,55 @@ srv.Config.Use(middleware.CheckRecipient(func(_ context.Context, _ smtpd.Peer, a
 
 On a pipe server, `middleware.Greylist` lets every client pass: it greylists
 by IP address, and a pipe connection has none. On a TCP server it greylists,
-but the test then waits for its delay in real time.
+but the test then waits for its delay in real time. To test the
+retries of a client without a wait, use a fault with `Times`, below.
+
+### Faults: error replies and delays
+
+`Inject` returns a middleware that changes the replies of the server. Each
+`Fault` applies at one phase of a session, and it gives an error reply, a
+delay before the reply, or both:
+
+| Phase | Reply |
+|-------|-------|
+| `AtConnect` | The greeting. A fault reply closes the connection. |
+| `AtHelo` | HELO, EHLO and LHLO. |
+| `AtAuth` | AUTH. A fault reply counts as a failed attempt. |
+| `AtMail` | MAIL FROM. `Addr` limits the fault to one sender. |
+| `AtRcpt` | RCPT TO. `Addr` limits the fault to one recipient. |
+| `AtData` | DATA, before 354, and the first BDAT chunk. |
+| `AtMessage` | The end of the message: the final dot of DATA, or BDAT LAST. |
+
+```go
+srv := smtptest.NewUnstartedPipeServer(rec.Handler)
+srv.Config.Use(smtptest.Inject(
+    // One recipient that does not exist.
+    smtptest.Fault{At: smtptest.AtRcpt, Addr: "unknown@example.net",
+        Reply: smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 1, 1}, Message: "No such user"}},
+    // A temporary fault on the first two messages, so the client must retry.
+    smtptest.Fault{At: smtptest.AtMessage, Times: 2,
+        Reply: smtpd.Error{Code: 451, Enhanced: smtpd.EnhancedCode{4, 3, 0}, Message: "Try again later"}},
+    // A server that takes 90 seconds to answer DATA.
+    smtptest.Fault{At: smtptest.AtData, Delay: 90 * time.Second},
+))
+srv.Start()
+defer srv.Close()
+```
+
+`Times` counts over all the sessions of the server, so a client that retries
+on a new connection still reaches the third try. A `Reply` that is not an
+`smtpd.Error` gets `451 4.3.0`. The faults of one phase apply in the order of
+the arguments.
+
+A delay ends when the session ends, so `Close` does not wait for it. On a pipe
+server inside a `testing/synctest` bubble, a delay takes no real time, so a
+test of the timeouts of a client is fast. `Dial` waits 10 seconds for the
+greeting, so a client with a longer delay at `AtConnect` opens its connection
+with `DialContext`.
+
+A fault at `AtAuth` adds an `Authenticate` hook, and the server offers AUTH
+when it has one. Register an `Authenticate` hook of the test as well, or the
+server takes every user name and password where the fault does not apply.
 
 ### Dial
 
