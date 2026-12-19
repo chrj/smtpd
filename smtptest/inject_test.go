@@ -2,6 +2,7 @@ package smtptest_test
 
 import (
 	"errors"
+	"math"
 	"net/smtp"
 	"net/textproto"
 	"testing"
@@ -235,6 +236,152 @@ func TestInjectTimes(t *testing.T) {
 	})
 }
 
+// TestInjectAfter sends five messages on one connection, as a client that
+// keeps its connection does, and checks which ones a fault refuses.
+func TestInjectAfter(t *testing.T) {
+	tempfail := smtpd.Error{Code: 451, Enhanced: smtpd.EnhancedCode{4, 3, 0}, Message: "Try again later"}
+
+	tests := []struct {
+		name  string
+		fault smtptest.Fault
+		// to holds the recipient of each message.
+		to   []string
+		want []int
+	}{
+		{
+			name:  "After alone",
+			fault: smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, After: 2},
+			to:    []string{"a@example.net", "a@example.net", "a@example.net", "a@example.net", "a@example.net"},
+			want:  []int{0, 0, 451, 451, 451},
+		},
+		{
+			name:  "After and Times",
+			fault: smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, After: 2, Times: 1},
+			to:    []string{"a@example.net", "a@example.net", "a@example.net", "a@example.net", "a@example.net"},
+			want:  []int{0, 0, 451, 0, 0},
+		},
+		{
+			name:  "Times alone",
+			fault: smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, Times: 2},
+			to:    []string{"a@example.net", "a@example.net", "a@example.net", "a@example.net", "a@example.net"},
+			want:  []int{451, 451, 0, 0, 0},
+		},
+		{
+			// After+Times does not fit in an int, and the fault still applies
+			// from the third try on.
+			name:  "After with the largest Times",
+			fault: smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, After: 2, Times: math.MaxInt},
+			to:    []string{"a@example.net", "a@example.net", "a@example.net", "a@example.net", "a@example.net"},
+			want:  []int{0, 0, 451, 451, 451},
+		},
+		{
+			// Only the tries for the address count. If the two tries for a
+			// counted, the fourth try would get the refusal.
+			name:  "After with Addr",
+			fault: smtptest.Fault{At: smtptest.AtRcpt, Addr: "b@example.net", Reply: refusal, After: 2},
+			to:    []string{"b@example.net", "a@example.net", "a@example.net", "b@example.net", "b@example.net"},
+			want:  []int{0, 0, 0, 0, 554},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := startInject(nil, false, tc.fault)
+				defer srv.Close()
+
+				c := srv.Dial()
+				defer func() { _ = c.Close() }()
+
+				var got []int
+				for _, to := range tc.to {
+					// An error without an SMTP reply is a fault of the test,
+					// and not a refusal of the server.
+					err := sendMessage(c, to)
+					code := replyCode(err)
+					if err != nil && code == 0 {
+						t.Fatalf("send to %s: %v, want an SMTP reply or no error", to, err)
+					}
+					got = append(got, code)
+					if err := c.Reset(); err != nil {
+						t.Fatalf("RSET: %v", err)
+					}
+				}
+
+				if !equalInts(got, tc.want) {
+					t.Errorf("reply codes: got %v, want %v (0 is no error)", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// TestInjectAfterAcrossConnections sends one message on each of three
+// connections. After counts over all the sessions of the server, as Times
+// does, so a new connection does not start the count again: only the second
+// message gets the refusal.
+func TestInjectAfterAcrossConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tempfail := smtpd.Error{Code: 451, Enhanced: smtpd.EnhancedCode{4, 3, 0}, Message: "Try again later"}
+
+		srv := startInject(nil, false, smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, After: 1, Times: 1})
+		defer srv.Close()
+
+		var got []int
+		for range 3 {
+			c := srv.Dial()
+			err := sendMessage(c, "recipient@example.net")
+			_ = c.Quit()
+
+			code := replyCode(err)
+			if err != nil && code == 0 {
+				t.Fatalf("send: %v, want an SMTP reply or no error", err)
+			}
+			got = append(got, code)
+		}
+
+		if want := []int{0, 451, 0}; !equalInts(got, want) {
+			t.Errorf("reply codes of the three connections: got %v, want %v (0 is no error)", got, want)
+		}
+	})
+}
+
+// TestInjectAfterCountsTheTriesThatReachTheFault puts two faults at one
+// phase. The first refuses the first message. That try does not reach the
+// second fault, so it does not count for the After of the second one: the
+// second message passes, and the third gets the refusal of the second fault.
+func TestInjectAfterCountsTheTriesThatReachTheFault(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tempfail := smtpd.Error{Code: 451, Enhanced: smtpd.EnhancedCode{4, 3, 0}, Message: "Try again later"}
+
+		srv := startInject(nil, false,
+			smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, Times: 1},
+			smtptest.Fault{At: smtptest.AtMessage, Reply: refusal, After: 1},
+		)
+		defer srv.Close()
+
+		c := srv.Dial()
+		defer func() { _ = c.Close() }()
+
+		var got []int
+		for range 3 {
+			err := sendMessage(c, "recipient@example.net")
+			code := replyCode(err)
+			if err != nil && code == 0 {
+				t.Fatalf("send: %v, want an SMTP reply or no error", err)
+			}
+			got = append(got, code)
+			if err := c.Reset(); err != nil {
+				t.Fatalf("RSET: %v", err)
+			}
+		}
+
+		if want := []int{451, 0, 554}; !equalInts(got, want) {
+			t.Errorf("reply codes: got %v, want %v (0 is no error)", got, want)
+		}
+	})
+}
+
 // TestInjectAddr refuses one recipient and takes another one on the same
 // message.
 func TestInjectAddr(t *testing.T) {
@@ -312,6 +459,11 @@ func TestInjectPanics(t *testing.T) {
 			name:  "a negative Times",
 			fault: smtptest.Fault{At: smtptest.AtRcpt, Times: -1},
 			want:  "smtptest: Inject: fault 0: field Times is -1, want zero or more",
+		},
+		{
+			name:  "a negative After",
+			fault: smtptest.Fault{At: smtptest.AtRcpt, After: -1},
+			want:  "smtptest: Inject: fault 0: field After is -1, want zero or more",
 		},
 	}
 

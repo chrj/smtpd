@@ -96,11 +96,26 @@ type Fault struct {
 	// session after the command, as the server does for every 421.
 	Reply error
 
-	// Times is the number of times that the fault applies, over all sessions
-	// of the server. After that, the server replies as normal. Zero means
-	// every time. A fault with an Addr counts only the commands for that
-	// address.
+	// Times is the number of tries that the fault applies to, over all the
+	// sessions that the Middleware of the Inject call sees. After that, this
+	// fault no longer applies. The server then replies as normal, unless
+	// another fault at the same phase applies. Zero means no limit.
+	//
+	// Each call of Inject has counts of its own. A Middleware that two
+	// servers use shares its counts between them, so call Inject once for
+	// each server.
+	//
+	// Times and After count the tries that reach the fault: the commands at
+	// its phase, for its Addr if it has one, that no fault before it in the
+	// same phase answered with a Reply.
 	Times int
+
+	// After is the number of tries that the fault lets pass before it
+	// applies. Zero means that it applies from the first try. With both, the
+	// fault applies to the tries from After+1 to After+Times, and with Times
+	// zero, to every try after After: a client that keeps its connection can
+	// send two messages, and the third gets the Reply.
+	After int
 }
 
 // Inject returns a Middleware that applies faults to the sessions of a
@@ -122,7 +137,7 @@ type Fault struct {
 // reply of the server, and it does not count for Times.
 //
 // Inject panics on a fault without a valid phase, on an Addr at a phase other
-// than AtMail and AtRcpt, and on a Delay or Times below zero.
+// than AtMail and AtRcpt, and on a Delay, Times or After below zero.
 func Inject(faults ...Fault) smtpd.Middleware {
 	byPhase := make(map[Phase][]*fault)
 	for i, f := range faults {
@@ -198,25 +213,39 @@ func (f Fault) validate() error {
 	if f.Times < 0 {
 		return fmt.Errorf("field Times is %d, want zero or more", f.Times)
 	}
+	if f.After < 0 {
+		return fmt.Errorf("field After is %d, want zero or more", f.After)
+	}
 	return nil
 }
 
-// fault is a Fault and the count of the times that it applied.
+// fault is a Fault and the count of the tries that reached it.
 type fault struct {
 	Fault
-	applied atomic.Int64
+	seen atomic.Int64
 }
 
-// take reports whether the fault applies to a command for addr, and counts
-// the times that it applied.
+// take reports whether the fault applies to a command for addr. It counts
+// every try that reaches it and matches Addr, so that After and Times count
+// the same tries.
 func (f *fault) take(addr string) bool {
 	if f.Addr != "" && f.Addr != addr {
 		return false
 	}
-	if f.Times == 0 {
+
+	// Without limits the fault applies to every try, and it needs no count.
+	if f.After == 0 && f.Times == 0 {
 		return true
 	}
-	return f.applied.Add(1) <= int64(f.Times)
+
+	try := f.seen.Add(1)
+	if try <= int64(f.After) {
+		return false
+	}
+
+	// try-After is at least 1 here, and it does not overflow, where
+	// After+Times can for large values of both.
+	return f.Times == 0 || try-int64(f.After) <= int64(f.Times)
 }
 
 // apply runs the faults of one phase, in order, for a command for addr. It
