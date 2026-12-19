@@ -97,8 +97,9 @@ type Fault struct {
 	Reply error
 
 	// Times is the number of tries that the fault applies to, over all
-	// sessions of the server. After that, the server replies as normal. Zero
-	// means no limit.
+	// sessions of the server. After that, this fault no longer applies. The
+	// server then replies as normal, unless another fault at the same phase
+	// applies. Zero means no limit.
 	//
 	// Times and After count the tries that reach the fault: the commands at
 	// its phase, for its Addr if it has one, that no fault before it in the
