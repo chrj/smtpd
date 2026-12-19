@@ -1564,7 +1564,8 @@ A `Reply` with the code 421 also ends the session after the command, so a
 test can check how a client handles a server that shuts down in the middle.
 
 `Times` and `After` count over all the sessions of the server, so a client
-that retries on a new connection still reaches the third try. `After` lets a
+that retries on a new connection still reaches the third try. Each call of
+`Inject` has counts of its own, so call it once for each server. `After` lets a
 number of tries pass before a fault applies. With `After: 2, Times: 1`, only
 the third try gets the reply, on whichever connection it comes. A test of a
 client that keeps one connection can then check that the client recovers

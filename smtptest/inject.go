@@ -96,10 +96,14 @@ type Fault struct {
 	// session after the command, as the server does for every 421.
 	Reply error
 
-	// Times is the number of tries that the fault applies to, over all
-	// sessions of the server. After that, this fault no longer applies. The
-	// server then replies as normal, unless another fault at the same phase
-	// applies. Zero means no limit.
+	// Times is the number of tries that the fault applies to, over all the
+	// sessions that the Middleware of the Inject call sees. After that, this
+	// fault no longer applies. The server then replies as normal, unless
+	// another fault at the same phase applies. Zero means no limit.
+	//
+	// Each call of Inject has counts of its own. A Middleware that two
+	// servers use shares its counts between them, so call Inject once for
+	// each server.
 	//
 	// Times and After count the tries that reach the fault: the commands at
 	// its phase, for its Addr if it has one, that no fault before it in the
