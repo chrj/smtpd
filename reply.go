@@ -131,10 +131,12 @@ func (s *session) status(enhanced EnhancedCode) string {
 // replyError answers a hook that returned an error, with the reply of
 // hookReply. An error that is not an Error goes to the log first.
 func (s *session) replyError(ctx context.Context, err error) context.Context {
+	// The log comes first. It leaves out a drop, and it keeps a fault that a
+	// hook joined with one.
+	logHookError(ctx, err)
 	if s.drop(err) {
 		return ctx
 	}
-	logHookError(ctx, err)
 	return s.replyHook(ctx, hookReply(err))
 }
 

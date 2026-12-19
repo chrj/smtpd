@@ -3,8 +3,11 @@ package smtpd_test
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"reflect"
 	"strings"
@@ -64,6 +67,38 @@ func TestDropConnection(t *testing.T) {
 				c.send("EHLO localhost")
 				c.send("MAIL FROM:<sender@example.org>")
 				c.write([]byte("RCPT TO:<recipient@example.net>\r\n"))
+			},
+		},
+		{
+			name:   "VRFY",
+			server: &smtpd.Server{},
+			mw: smtpd.Middleware{
+				Verify: func(ctx context.Context, _ smtpd.Peer, _ string) (context.Context, smtpd.Verification, error) {
+					return ctx, smtpd.Verification{}, fmt.Errorf("an unknown client: %w", smtpd.ErrDropConnection)
+				},
+			},
+			session: func(t *testing.T, c *rawClient) {
+				c.send("EHLO localhost")
+				c.write([]byte("VRFY joe\r\n"))
+			},
+		},
+		{
+			// The handler asked for a drop, and the size of the message does
+			// not change that into 552.
+			name: "a DATA message that is too large",
+			server: &smtpd.Server{
+				MaxMessageSize: 10,
+				Handler: func(ctx context.Context, _ smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+					_, _ = io.Copy(io.Discard, env.Data)
+					return ctx, smtpd.ErrDropConnection
+				},
+			},
+			session: func(t *testing.T, c *rawClient) {
+				c.send("EHLO localhost")
+				c.send("MAIL FROM:<sender@example.org>")
+				c.send("RCPT TO:<recipient@example.net>")
+				c.send("DATA")
+				c.write([]byte(strings.Repeat("a", 50) + "\r\n.\r\n"))
 			},
 		},
 		{
@@ -214,5 +249,68 @@ func TestDropConnectionTracesNoReply(t *testing.T) {
 	last := lines[len(lines)-1]
 	if last.FromClient || !strings.HasPrefix(last.Text, "354 ") {
 		t.Errorf("last trace line: got %+v, want the 354 reply to DATA", last)
+	}
+}
+
+// TestDropConnectionLogsAJoinedFault covers a hook that drops the connection
+// and reports a fault of its own with errors.Join. The drop is no fault and
+// stays out of the log, and the other error goes there.
+func TestDropConnectionLogsAJoinedFault(t *testing.T) {
+	t.Parallel()
+
+	fault := errors.New("the policy database is down")
+
+	tests := []struct {
+		name    string
+		server  *smtpd.Server
+		mw      smtpd.Middleware
+		session func(c *rawClient)
+	}{
+		{
+			name:   "RCPT TO",
+			server: &smtpd.Server{},
+			mw: smtpd.Middleware{
+				CheckRecipient: func(ctx context.Context, _ smtpd.Peer, _ string) (context.Context, error) {
+					return ctx, errors.Join(smtpd.ErrDropConnection, fault)
+				},
+			},
+			session: func(c *rawClient) {
+				c.send("EHLO localhost")
+				c.send("MAIL FROM:<sender@example.org>")
+				c.write([]byte("RCPT TO:<recipient@example.net>\r\n"))
+			},
+		},
+		{
+			name:   "AUTH",
+			server: &smtpd.Server{AllowInsecureAuth: true},
+			mw: smtpd.Middleware{
+				Authenticate: func(ctx context.Context, _ smtpd.Peer, _, _ string) (context.Context, error) {
+					return ctx, errors.Join(smtpd.ErrDropConnection, fault)
+				},
+			},
+			session: func(c *rawClient) {
+				c.send("EHLO localhost")
+				c.write([]byte("AUTH PLAIN " + base64.StdEncoding.EncodeToString([]byte("\x00joe\x00secret")) + "\r\n"))
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var out syncBuffer
+			tc.server.Logger = slog.New(slog.NewTextHandler(&out, nil))
+			ts := runserver(t, tc.server, tc.mw)
+
+			c := dialRaw(t, ts.Addr)
+			tc.session(c)
+			expectClosed(t, c)
+			_ = sessionErr(t, ts)
+
+			if !strings.Contains(out.String(), fault.Error()) {
+				t.Errorf("the log does not hold %q:\n%s", fault, out.String())
+			}
+		})
 	}
 }

@@ -99,7 +99,7 @@ func (s *session) handleVRFY(ctx context.Context, cmd *command) context.Context 
 
 	ctx, verified, err := s.server.verify(ctx, s.peer, name)
 	if err != nil {
-		if _, ok := errors.AsType[Error](err); ok {
+		if _, ok := errors.AsType[Error](err); ok || errors.Is(err, ErrDropConnection) {
 			return s.replyError(ctx, err)
 		}
 

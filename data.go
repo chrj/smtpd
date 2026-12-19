@@ -67,6 +67,13 @@ func (s *session) handleDATA(ctx context.Context, cmd *command) context.Context 
 		return s.close(ctx)
 	}
 
+	// A handler that asked for a drop gets it, also for a message that was
+	// too large. The reset comes first, and the session closes after the
+	// command, so the Reset hooks run before the Disconnect hooks.
+	if errors.Is(deliverErr, ErrDropConnection) {
+		return s.reset(s.replyDeliveryError(ctx, deliverErr))
+	}
+
 	if body.tooBig {
 		ctx = s.replyDeliveryError(ctx, Error{
 			Code:     552,
