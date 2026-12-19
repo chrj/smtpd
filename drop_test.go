@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -187,5 +188,31 @@ func TestDropConnectionKeepsTheOrderOfTheHooks(t *testing.T) {
 	defer mu.Unlock()
 	if want := []string{"Reset", "Disconnect"}; !reflect.DeepEqual(hooks, want) {
 		t.Errorf("hooks: got %q, want %q", hooks, want)
+	}
+}
+
+// TestDropConnectionTracesNoReply covers a drop with a Trace hook. In LMTP,
+// the handler drops the connection at the first recipient, and the second
+// recipient would get 250. The server sends no reply after the drop, so the
+// trace holds none: its last line is the 354 that came before the message.
+func TestDropConnectionTracesNoReply(t *testing.T) {
+	t.Parallel()
+
+	rec := &traceRecorder{}
+	ts := lmtpserver(t, &smtpd.Server{Handler: rejectRecipientAt(t, 0, smtpd.ErrDropConnection)}, rec.middleware())
+
+	c := dialRaw(t, ts.Addr)
+	openLMTP(t, c, "one@example.net", "two@example.net")
+	if reply := c.send("DATA"); !strings.HasPrefix(reply, "354") {
+		t.Fatalf("DATA reply = %q, want 354", reply)
+	}
+	c.write([]byte("body\r\n.\r\n"))
+	expectClosed(t, c)
+	_ = sessionErr(t, ts)
+
+	lines := rec.all()
+	last := lines[len(lines)-1]
+	if last.FromClient || !strings.HasPrefix(last.Text, "354 ") {
+		t.Errorf("last trace line: got %+v, want the 354 reply to DATA", last)
 	}
 }
