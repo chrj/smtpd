@@ -24,8 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   client, and `Addr` limits a fault to one sender or recipient.
 - `Middleware.Trace` gets each command that the server reads and each line
   of each reply that it writes, in the order of the session. A `TraceLine`
-  holds the line as it went over the connection. The server replaces the
-  credentials of `AUTH`, as in the log, and contains a panic in the hook.
+  holds the line without its CRLF, and a command without the white space at
+  its ends. The server replaces the credentials of `AUTH`, as in the log, and
+  contains a panic in the hook.
 
 ### Changed
 

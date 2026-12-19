@@ -13,10 +13,15 @@ type TraceLine struct {
 	// line of a reply that the server wrote.
 	FromClient bool
 
-	// Text is the line as it went over the connection, without its CRLF. The
-	// line of a reply starts with its code, such as "250 2.1.0 Go ahead" or
-	// "250-PIPELINING". The server replaces the credentials of AUTH and a
-	// command whose verb it does not know, as it does in the log.
+	// Text is the line without its CRLF. The line of a reply is as the server
+	// wrote it, and it starts with its code, such as "250 2.1.0 Go ahead" or
+	// "250-PIPELINING".
+	//
+	// A command is as the log writes it: without the white space at its
+	// ends, as the server reads the command. The server replaces the
+	// credentials of AUTH, and a command whose verb it does not know, with
+	// "[redacted]". A command of AUTH with credentials keeps its verb and its
+	// mechanism, with one space between them.
 	Text string
 }
 

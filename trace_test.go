@@ -77,6 +77,33 @@ func TestTraceSession(t *testing.T) {
 	}
 }
 
+// TestTraceTrimsTheEndsOfACommand covers a command with white space at its
+// ends. The server reads the command without it, and Trace gets the command
+// as the server reads it.
+func TestTraceTrimsTheEndsOfACommand(t *testing.T) {
+	t.Parallel()
+
+	rec := &traceRecorder{}
+	ts := runserver(t, &smtpd.Server{Hostname: "mx.example.org", Logger: testLogger(t)}, rec.middleware())
+
+	c := dialRaw(t, ts.Addr)
+	if reply := c.send(" \tNOOP \t"); reply != "250 Go ahead" {
+		t.Errorf("NOOP reply = %q, want %q", reply, "250 Go ahead")
+	}
+	c.send("QUIT")
+	waitSessionEnd(t, ts)
+
+	var commands []string
+	for _, l := range rec.all() {
+		if l.FromClient {
+			commands = append(commands, l.Text)
+		}
+	}
+	if want := []string{"NOOP", "QUIT"}; !reflect.DeepEqual(commands, want) {
+		t.Errorf("commands: got %q, want %q", commands, want)
+	}
+}
+
 // TestTraceEHLOLines covers a reply of several lines. Each line reaches Trace
 // with its code and its mark: a hyphen on every line but the last.
 func TestTraceEHLOLines(t *testing.T) {

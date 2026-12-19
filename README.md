@@ -186,8 +186,8 @@ server keeps the verb and the mechanism, and replaces the rest.
 
 A `Trace` hook gets each command that the server reads, and each line of each
 reply that it writes, in the order of the session. A `TraceLine` holds the
-line as it went over the connection, without its CRLF, and `FromClient` says
-which side sent it. Use it to keep a transcript of a session, for a test or
+line without its CRLF, and `FromClient` says which side sent it. A command
+has no white space at its ends, as the server reads it. Use it to keep a transcript of a session, for a test or
 for an audit:
 
 ```go
