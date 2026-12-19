@@ -92,6 +92,7 @@ func (s *session) replyDelivery(ctx context.Context, message string) context.Con
 	// recipient reads a success on a connection that the server drops.
 	for i := range s.envelope.Recipients {
 		if err := s.envelope.recipientErr(i); errors.Is(err, ErrDropConnection) {
+			s.logRecipientErrs(ctx, i)
 			return s.replyError(ctx, err)
 		}
 	}
@@ -105,6 +106,18 @@ func (s *session) replyDelivery(ctx context.Context, message string) context.Con
 	}
 
 	return ctx
+}
+
+// logRecipientErrs writes the errors of every recipient but the one at
+// dropped to the log. A drop comes before the replies, where these errors
+// reach the log otherwise. logHookError leaves out a reply that the handler
+// chose, so only a fault goes there.
+func (s *session) logRecipientErrs(ctx context.Context, dropped int) {
+	for i := range s.envelope.Recipients {
+		if i != dropped {
+			logHookError(ctx, s.envelope.recipientErr(i))
+		}
+	}
 }
 
 // replyDeliveryError answers the end of a message that the server did not
