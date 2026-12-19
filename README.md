@@ -171,8 +171,9 @@ Each accepted connection gets its own `context.Context`, derived from
 
 ### Logging and credentials
 
-At the `DEBUG` level the server writes every line it receives and every reply
-it sends. The credentials of an `AUTH` command do not go to the log: the
+At the `DEBUG` level the server writes each command it receives and each reply
+it sends. It does not write the message itself, or a line whose verb it does
+not know. The credentials of an `AUTH` command do not go to the log: the
 server keeps the verb and the mechanism, and replaces the rest.
 
 ```
@@ -1444,10 +1445,11 @@ These recipes use the server and the middleware of this module. Change
 `Config` before a `Start` method, so start from `NewUnstartedServer` or
 `NewUnstartedPipeServer`.
 
-**The SMTP conversation in the test output.** At the DEBUG level, the server
-writes every line that it receives and every reply that it sends. Give it a
-logger that writes to `t.Output()`, and a failing test shows the whole
-conversation. The server does not write the credentials of AUTH.
+**The SMTP commands and replies in the test output.** At the DEBUG level,
+the server writes each command that it receives and each reply that it
+sends. It does not write the message itself, the credentials of AUTH, or a
+line whose verb it does not know. Give it a logger that writes to
+`t.Output()`, and a failing test shows the commands and the replies.
 
 ```go
 srv := smtptest.NewUnstartedServer(rec.Handler)
@@ -1493,8 +1495,9 @@ srv.Config.Use(middleware.CheckRecipient(func(_ context.Context, _ smtpd.Peer, a
 }))
 ```
 
-`middleware.Greylist` does not help in such a test. It lets every client
-pass that has no TCP address, and a pipe server gives none.
+On a pipe server, `middleware.Greylist` lets every client pass: it greylists
+by IP address, and a pipe connection has none. On a TCP server it greylists,
+but the test then waits for its delay in real time.
 
 ### Dial
 
