@@ -177,7 +177,7 @@ func TestRecorderWait(t *testing.T) {
 			arrivals:  []time.Duration{time.Second},
 			n:         2,
 			timeout:   time.Minute,
-			wantErr:   "smtptest: wait for 2 messages: 1 arrived before the context ended: context deadline exceeded",
+			wantErr:   "smtptest: wait for messages: 1 of 2 arrived before the context ended: context deadline exceeded",
 			wantAfter: time.Minute,
 		},
 	}

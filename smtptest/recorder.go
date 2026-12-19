@@ -118,7 +118,7 @@ func (r *Recorder) Wait(ctx context.Context, n int) ([]Message, error) {
 		select {
 		case <-arrived:
 		case <-ctx.Done():
-			return nil, fmt.Errorf("smtptest: wait for %d messages: %d arrived before the context ended: %w", n, got, ctx.Err())
+			return nil, fmt.Errorf("smtptest: wait for messages: %d of %d arrived before the context ended: %w", got, n, ctx.Err())
 		}
 	}
 }
