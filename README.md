@@ -1374,6 +1374,34 @@ The server gives its address in three forms. `Addr` is the "host:port" pair
 for `net.Dial`. `Host` and `Port` are the two parts, for a client that takes
 them apart, and `Host` is also the name that `smtp.PlainAuth` expects.
 
+### Waiting for messages and reading them
+
+A client often sends from a goroutine of its own, such as a mail queue.
+`Wait` waits until the `Recorder` holds a number of messages, so a test needs
+no loop that sleeps and looks. `Parse` reads a message with `net/mail`, so a
+test can read the header fields and the body:
+
+```go
+ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+defer cancel()
+
+messages, err := rec.Wait(ctx, 1)
+if err != nil {
+    t.Fatalf("wait for the message: %v", err)
+}
+
+msg, err := messages[0].Parse()
+if err != nil {
+    t.Fatalf("parse the message: %v", err)
+}
+if got := msg.Header.Get("Subject"); got != "Welcome" {
+    t.Errorf("Subject: got %q, want %q", got, "Welcome")
+}
+```
+
+When the context ends first, the error of `Wait` says how many messages
+arrived. Inside a `testing/synctest` bubble, `Wait` waits on the fake clock.
+
 ### Dial
 
 `Dial` opens a connection and returns a `*smtp.Client` that completed the

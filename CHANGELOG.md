@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `smtptest.Recorder.Wait` waits until the `Recorder` holds a number of
+  messages, or until a context ends. A test of a client that sends from a
+  goroutine of its own needs no loop that sleeps and looks.
+- `smtptest.Message.Parse` reads the data of a message with `net/mail`, so a
+  test can read the header fields and the body.
+
 ## [2.8.0] - 2026-12-18
 
 ### Added
