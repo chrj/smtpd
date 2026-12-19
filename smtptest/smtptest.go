@@ -78,8 +78,10 @@ type Server struct {
 	// Config is the server under test. Change its fields and register
 	// middleware with Use before a Start method. The Start methods set
 	// Config.TLSConfig, so do not set that field yourself: set Server.TLS.
-	// They also add a Disconnect hook, after the middleware of the test,
-	// that records each session for Sessions.
+	// They also add a Trace hook and a Disconnect hook, after the
+	// middleware of the test, that record each session for Sessions, and
+	// they wrap ConnContext to give each session a transcript of its own.
+	// The ConnContext of the test still runs first.
 	Config *smtpd.Server
 
 	// transport records the choice of the Start method, so that Dial can
@@ -437,7 +439,8 @@ func (s *Server) serve(l net.Listener) {
 	s.Addr = s.Listener.Addr().String()
 	s.Host, s.Port = splitAddr(s.Addr)
 
-	s.Config.Use(smtpd.Middleware{Disconnect: s.recordSession})
+	s.Config.ConnContext = withTranscript(s.Config.ConnContext)
+	s.Config.Use(smtpd.Middleware{Trace: traceSession, Disconnect: s.recordSession})
 
 	// The goroutine keeps its own reference, because Close clears the field.
 	serveErr := make(chan error, 1)

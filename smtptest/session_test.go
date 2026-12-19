@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/smtp"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/chrj/smtpd/v2"
 	"github.com/chrj/smtpd/v2/smtptest"
 )
 
@@ -236,4 +240,198 @@ func TestServerWaitSessionsContextEnds(t *testing.T) {
 			t.Errorf("WaitSessions: got %v, want an error that wraps %v", err, context.DeadlineExceeded)
 		}
 	})
+}
+
+// TestSessionCommands checks what a client sent, with QUIT and without it.
+// Err cannot tell the two apart, and the transcript can.
+func TestSessionCommands(t *testing.T) {
+	tests := []struct {
+		name string
+		end  func(c *smtp.Client) error
+		want []string
+	}{
+		{
+			name: "QUIT",
+			end:  func(c *smtp.Client) error { return c.Quit() },
+			want: []string{"EHLO client.example.org", "QUIT"},
+		},
+		{
+			name: "a close without QUIT",
+			end:  func(c *smtp.Client) error { return c.Close() },
+			want: []string{"EHLO client.example.org"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := smtptest.NewPipeServer(nil)
+				defer srv.Close()
+
+				c := srv.Dial()
+				hello(t, c.Hello)
+				if err := tc.end(c); err != nil {
+					t.Fatalf("end the session: %v", err)
+				}
+
+				sessions, err := srv.WaitSessions(t.Context(), 1)
+				if err != nil {
+					t.Fatalf("WaitSessions: %v", err)
+				}
+				if got := sessions[0].Commands(); !slices.Equal(got, tc.want) {
+					t.Errorf("Commands: got %q, want %q", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// TestSessionTranscriptAfterARefusal checks that the transcript shows a
+// refusal, and what the client did after it.
+func TestSessionTranscriptAfterARefusal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := smtptest.NewUnstartedPipeServer(nil)
+		srv.Config.Use(smtptest.Inject(smtptest.Fault{At: smtptest.AtRcpt, Addr: "unknown@example.net", Reply: refusal}))
+		srv.Start()
+		defer srv.Close()
+
+		c := srv.Dial()
+		hello(t, c.Hello)
+		if err := c.Mail("sender@example.org"); err != nil {
+			t.Fatalf("MAIL FROM: %v", err)
+		}
+		if err := c.Rcpt("unknown@example.net"); err == nil {
+			t.Fatal("RCPT TO: got no error, want the refusal")
+		}
+		if err := c.Reset(); err != nil {
+			t.Fatalf("RSET: %v", err)
+		}
+		if err := c.Quit(); err != nil {
+			t.Fatalf("QUIT: %v", err)
+		}
+
+		sessions, err := srv.WaitSessions(t.Context(), 1)
+		if err != nil {
+			t.Fatalf("WaitSessions: %v", err)
+		}
+
+		// The lines from the RCPT TO command on. The ones before it hold the
+		// greeting and the reply to EHLO.
+		transcript := sessions[0].Transcript
+		i := slices.IndexFunc(transcript, func(l smtpd.TraceLine) bool { return l.Text == "RCPT TO:<unknown@example.net>" })
+		if i < 0 {
+			t.Fatalf("the transcript has no RCPT TO: %+v", transcript)
+		}
+		want := []smtpd.TraceLine{
+			{FromClient: true, Text: "RCPT TO:<unknown@example.net>"},
+			{FromClient: false, Text: "554 5.7.1 Injected refusal"},
+			{FromClient: true, Text: "RSET"},
+			{FromClient: false, Text: "250 2.0.0 Go ahead"},
+			{FromClient: true, Text: "QUIT"},
+			{FromClient: false, Text: "221 2.0.0 OK, bye"},
+		}
+		if got := transcript[i:]; !slices.Equal(got, want) {
+			t.Errorf("transcript from RCPT TO on:\ngot  %+v\nwant %+v", got, want)
+		}
+	})
+}
+
+// TestSessionTranscriptOfARefusedGreeting covers a CheckConnection hook of the
+// test that refuses the client. The hooks that record the session run after
+// it, and the transcript still holds the refusal.
+func TestSessionTranscriptOfARefusedGreeting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := smtptest.NewUnstartedPipeServer(nil)
+		srv.Config.Use(smtpd.Middleware{
+			CheckConnection: func(ctx context.Context, _ smtpd.Peer) (context.Context, error) {
+				return ctx, smtpd.Error{Code: 554, Enhanced: smtpd.EnhancedCode{5, 7, 1}, Message: "Go away"}
+			},
+		})
+		srv.Start()
+		defer srv.Close()
+
+		conn, err := srv.DialContext(t.Context(), "", "")
+		if err != nil {
+			t.Fatalf("DialContext: %v", err)
+		}
+		defer func() { _ = conn.Close() }()
+
+		sessions, err := srv.WaitSessions(t.Context(), 1)
+		if err != nil {
+			t.Fatalf("WaitSessions: %v", err)
+		}
+		want := []smtpd.TraceLine{{FromClient: false, Text: "554 Go away"}}
+		if got := sessions[0].Transcript; !slices.Equal(got, want) {
+			t.Errorf("Transcript: got %+v, want %+v", got, want)
+		}
+	})
+}
+
+// TestServerKeepsTheConnContextOfTheTest checks that the ConnContext of the
+// test still runs, and that its values reach the hooks.
+func TestServerKeepsTheConnContextOfTheTest(t *testing.T) {
+	type key struct{}
+
+	synctest.Test(t, func(t *testing.T) {
+		seen := make(chan any, 1)
+
+		srv := smtptest.NewUnstartedPipeServer(nil)
+		srv.Config.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
+			return context.WithValue(ctx, key{}, "set by the test")
+		}
+		srv.Config.Use(smtpd.Middleware{
+			CheckConnection: func(ctx context.Context, _ smtpd.Peer) (context.Context, error) {
+				seen <- ctx.Value(key{})
+				return ctx, nil
+			},
+		})
+		srv.Start()
+		defer srv.Close()
+
+		if err := srv.Dial().Quit(); err != nil {
+			t.Fatalf("QUIT: %v", err)
+		}
+
+		if got := <-seen; got != "set by the test" {
+			t.Errorf("CheckConnection read %v, want the value of the ConnContext of the test", got)
+		}
+		sessions, err := srv.WaitSessions(t.Context(), 1)
+		if err != nil {
+			t.Fatalf("WaitSessions: %v", err)
+		}
+		if len(sessions[0].Transcript) == 0 {
+			t.Error("the session has no transcript")
+		}
+	})
+}
+
+// TestServerNilConnContextStillStops covers a ConnContext of the test that
+// returns nil. The server stops, as it does without the test server, and
+// Close reports why.
+func TestServerNilConnContextStillStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := smtptest.NewUnstartedPipeServer(nil)
+		srv.Config.ConnContext = func(context.Context, net.Conn) context.Context { return nil }
+		srv.Start()
+
+		conn, err := srv.DialContext(t.Context(), "", "")
+		if err != nil {
+			t.Fatalf("DialContext: %v", err)
+		}
+		_ = conn.Close()
+		synctest.Wait()
+
+		value := closePanic(srv)
+		if text, ok := value.(string); !ok || !strings.Contains(text, "ConnContext") {
+			t.Errorf("Close panicked with %v, want the error of Serve about ConnContext", value)
+		}
+	})
+}
+
+// closePanic returns the panic value of Close, or nil.
+func closePanic(srv *smtptest.Server) (value any) {
+	defer func() { value = recover() }()
+
+	srv.Close()
+	return nil
 }
