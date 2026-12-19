@@ -316,6 +316,35 @@ func TestInjectAfter(t *testing.T) {
 	}
 }
 
+// TestInjectAfterAcrossConnections sends one message on each of three
+// connections. After counts over all the sessions of the server, as Times
+// does, so a new connection does not start the count again: only the second
+// message gets the refusal.
+func TestInjectAfterAcrossConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tempfail := smtpd.Error{Code: 451, Enhanced: smtpd.EnhancedCode{4, 3, 0}, Message: "Try again later"}
+
+		srv := startInject(nil, false, smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, After: 1, Times: 1})
+		defer srv.Close()
+
+		var got []int
+		for range 3 {
+			c := srv.Dial()
+			err := sendMessage(c, "recipient@example.net")
+			code := replyCode(err)
+			if err != nil && code == 0 {
+				t.Fatalf("send: %v, want an SMTP reply or no error", err)
+			}
+			got = append(got, code)
+			_ = c.Quit()
+		}
+
+		if want := []int{0, 451, 0}; !equalInts(got, want) {
+			t.Errorf("reply codes of the three connections: got %v, want %v (0 is no error)", got, want)
+		}
+	})
+}
+
 // TestInjectAfterCountsTheTriesThatReachTheFault puts two faults at one
 // phase. The first refuses the first message. That try does not reach the
 // second fault, so it does not count for the After of the second one: the
