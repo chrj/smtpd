@@ -1564,7 +1564,10 @@ A `Reply` with the code 421 also ends the session after the command, so a
 test can check how a client handles a server that shuts down in the middle.
 
 `Times` counts over all the sessions of the server, so a client that retries
-on a new connection still reaches the third try. A `Reply` that is not an
+on a new connection still reaches the third try. `After` lets a number of
+tries pass before a fault applies. With `After: 2, Times: 1`, only the third
+try gets the reply, so a test can check that a client that keeps its
+connection recovers from an error in the middle. A `Reply` that is not an
 `smtpd.Error` gets `451 4.3.0`. The faults of one phase apply in the order of
 the arguments.
 
