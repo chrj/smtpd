@@ -367,12 +367,16 @@ func TestDropConnectionBDATHandlerAtAnAbort(t *testing.T) {
 // TestDropConnectionBDATHandlerBetweenCommands covers a BDAT handler that
 // returns a drop after the server answered a chunk, while the client sends
 // another command. The server finds the drop before it runs that command,
-// so RSET gets no 250.
+// so RSET gets no 250. The Disconnect hooks get the context of the handler,
+// as after a drop at the end of a message.
 func TestDropConnectionBDATHandlerBetweenCommands(t *testing.T) {
 	t.Parallel()
 
+	type key struct{}
+
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
+		seen := make(chan any, 1)
 		ts := runPipeServer(t, &smtpd.Server{
 			Logger: testLogger(t),
 			Handler: func(ctx context.Context, _ smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
@@ -380,7 +384,11 @@ func TestDropConnectionBDATHandlerBetweenCommands(t *testing.T) {
 					return ctx, err
 				}
 				<-release
-				return ctx, smtpd.ErrDropConnection
+				return context.WithValue(ctx, key{}, "from the handler"), smtpd.ErrDropConnection
+			},
+		}, smtpd.Middleware{
+			Disconnect: func(ctx context.Context, _ smtpd.Peer, _ error) {
+				seen <- ctx.Value(key{})
 			},
 		})
 
@@ -403,6 +411,9 @@ func TestDropConnectionBDATHandlerBetweenCommands(t *testing.T) {
 
 		if err := sessionErr(t, ts); !errors.Is(err, smtpd.ErrDropConnection) {
 			t.Errorf("Disconnect got %v, want an error that wraps %v", err, smtpd.ErrDropConnection)
+		}
+		if got := <-seen; got != "from the handler" {
+			t.Errorf("Disconnect read %v from its context, want the value of the handler", got)
 		}
 	})
 }
