@@ -96,17 +96,20 @@ type Fault struct {
 	// session after the command, as the server does for every 421.
 	Reply error
 
-	// Times is the number of times that the fault applies, over all sessions
-	// of the server. After that, the server replies as normal. Zero means
-	// every time. A fault with an Addr counts only the commands for that
-	// address.
+	// Times is the number of tries that the fault applies to, over all
+	// sessions of the server. After that, the server replies as normal. Zero
+	// means no limit.
+	//
+	// Times and After count the tries that reach the fault: the commands at
+	// its phase, for its Addr if it has one, that no fault before it in the
+	// same phase answered with a Reply.
 	Times int
 
-	// After is the number of times that the fault lets pass before it
-	// applies, counted as Times is. Zero means that it applies from the
-	// first time. With both, the fault applies to the tries from After+1 to
-	// After+Times: a client that keeps its connection can send two messages,
-	// and the third gets the Reply.
+	// After is the number of tries that the fault lets pass before it
+	// applies. Zero means that it applies from the first try. With both, the
+	// fault applies to the tries from After+1 to After+Times, and with Times
+	// zero, to every try after After: a client that keeps its connection can
+	// send two messages, and the third gets the Reply.
 	After int
 }
 
@@ -218,8 +221,8 @@ type fault struct {
 }
 
 // take reports whether the fault applies to a command for addr. It counts
-// every command that matches Addr, so that After and Times count the same
-// tries.
+// every try that reaches it and matches Addr, so that After and Times count
+// the same tries.
 func (f *fault) take(addr string) bool {
 	if f.Addr != "" && f.Addr != addr {
 		return false
@@ -229,7 +232,10 @@ func (f *fault) take(addr string) bool {
 	if try <= int64(f.After) {
 		return false
 	}
-	return f.Times == 0 || try <= int64(f.After)+int64(f.Times)
+
+	// try-After is at least 1 here, and it does not overflow, where
+	// After+Times can for large values of both.
+	return f.Times == 0 || try-int64(f.After) <= int64(f.Times)
 }
 
 // apply runs the faults of one phase, in order, for a command for addr. It

@@ -2,6 +2,7 @@ package smtptest_test
 
 import (
 	"errors"
+	"math"
 	"net/smtp"
 	"net/textproto"
 	"testing"
@@ -266,6 +267,14 @@ func TestInjectAfter(t *testing.T) {
 			want:  []int{451, 451, 0, 0, 0},
 		},
 		{
+			// After+Times does not fit in an int, and the fault still applies
+			// from the third try on.
+			name:  "After with the largest Times",
+			fault: smtptest.Fault{At: smtptest.AtMessage, Reply: tempfail, After: 2, Times: math.MaxInt},
+			to:    []string{"a@example.net", "a@example.net", "a@example.net", "a@example.net", "a@example.net"},
+			want:  []int{0, 0, 451, 451, 451},
+		},
+		{
 			// Only the tries for the address count.
 			name:  "After with Addr",
 			fault: smtptest.Fault{At: smtptest.AtRcpt, Addr: "b@example.net", Reply: refusal, After: 1},
@@ -285,7 +294,14 @@ func TestInjectAfter(t *testing.T) {
 
 				var got []int
 				for _, to := range tc.to {
-					got = append(got, replyCode(sendMessage(c, to)))
+					// An error without an SMTP reply is a fault of the test,
+					// and not a refusal of the server.
+					err := sendMessage(c, to)
+					code := replyCode(err)
+					if err != nil && code == 0 {
+						t.Fatalf("send to %s: %v, want an SMTP reply or no error", to, err)
+					}
+					got = append(got, code)
 					if err := c.Reset(); err != nil {
 						t.Fatalf("RSET: %v", err)
 					}
