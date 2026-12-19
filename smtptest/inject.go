@@ -215,12 +215,10 @@ func (f Fault) validate() error {
 	return nil
 }
 
-// fault is a Fault and the count of the tries that reached it. The count is
-// unsigned, so that it reaches After+1 for the largest After that validate
-// takes.
+// fault is a Fault and the count of the tries that reached it.
 type fault struct {
 	Fault
-	seen atomic.Uint64
+	seen atomic.Int64
 }
 
 // take reports whether the fault applies to a command for addr. It counts
@@ -237,13 +235,13 @@ func (f *fault) take(addr string) bool {
 	}
 
 	try := f.seen.Add(1)
-	if try <= uint64(f.After) {
+	if try <= int64(f.After) {
 		return false
 	}
 
 	// try-After is at least 1 here, and it does not overflow, where
 	// After+Times can for large values of both.
-	return f.Times == 0 || try-uint64(f.After) <= uint64(f.Times)
+	return f.Times == 0 || try-int64(f.After) <= int64(f.Times)
 }
 
 // apply runs the faults of one phase, in order, for a command for addr. It
