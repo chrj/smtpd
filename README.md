@@ -1438,6 +1438,64 @@ then wraps `net.ErrClosed`.
 The `Start` methods add a `Disconnect` hook to `Config` for this, after the
 middleware of the test.
 
+### Recipes for a test of an SMTP client
+
+These recipes use the server and the middleware of this module. Change
+`Config` before a `Start` method, so start from `NewUnstartedServer` or
+`NewUnstartedPipeServer`.
+
+**The SMTP conversation in the test output.** At the DEBUG level, the server
+writes every line that it receives and every reply that it sends. Give it a
+logger that writes to `t.Output()`, and a failing test shows the whole
+conversation. The server does not write the credentials of AUTH.
+
+```go
+srv := smtptest.NewUnstartedServer(rec.Handler)
+srv.Config.Logger = slog.New(slog.NewTextHandler(t.Output(),
+    &slog.HandlerOptions{Level: slog.LevelDebug}))
+srv.Start()
+defer srv.Close()
+```
+
+**AUTH.** `middleware.Authenticator` checks the user name and the password.
+The server offers AUTH only after STARTTLS, so start the server with
+`StartSTARTTLS`, or set `Config.AllowInsecureAuth` for a plain server. The
+`Peer` of a message gives the user name:
+
+```go
+srv := smtptest.NewUnstartedServer(rec.Handler)
+srv.Config.Use(middleware.Authenticator(func(_ context.Context, _ smtpd.Peer, user, pass string) error {
+    if user != "joe" || pass != "secret" {
+        return smtpd.Error{Code: 535, Enhanced: smtpd.EnhancedCode{5, 7, 8}, Message: "Authentication credentials invalid"}
+    }
+    return nil
+}))
+srv.StartSTARTTLS()
+defer srv.Close()
+
+// ... the client under test sends as joe ...
+
+if got := messages[0].Peer.Username; got != "joe" {
+    t.Errorf("Username: got %q, want %q", got, "joe")
+}
+```
+
+**A recipient that the server refuses.** `middleware.CheckRecipient` refuses
+one address, so a test can check how the client reports a message that
+reached some of its recipients:
+
+```go
+srv.Config.Use(middleware.CheckRecipient(func(_ context.Context, _ smtpd.Peer, addr string) error {
+    if addr == "unknown@example.net" {
+        return smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 1, 1}, Message: "No such user"}
+    }
+    return nil
+}))
+```
+
+`middleware.Greylist` does not help in such a test. It lets every client
+pass that has no TCP address, and a pipe server gives none.
+
 ### Dial
 
 `Dial` opens a connection and returns a `*smtp.Client` that completed the
