@@ -331,12 +331,13 @@ func TestInjectAfterAcrossConnections(t *testing.T) {
 		for range 3 {
 			c := srv.Dial()
 			err := sendMessage(c, "recipient@example.net")
+			_ = c.Quit()
+
 			code := replyCode(err)
 			if err != nil && code == 0 {
 				t.Fatalf("send: %v, want an SMTP reply or no error", err)
 			}
 			got = append(got, code)
-			_ = c.Quit()
 		}
 
 		if want := []int{0, 451, 0}; !equalInts(got, want) {
