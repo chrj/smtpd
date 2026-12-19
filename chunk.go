@@ -411,9 +411,21 @@ func (s *session) chunkRefusal(size int64) error {
 // command with refusal.
 func (s *session) refuseChunk(ctx context.Context, size int64, last bool, refusal error) context.Context {
 	if s.chunk != nil {
-		if ctx, done := s.reportChunkPanic(ctx, s.chunk.abort(ctx, refusal)); done {
+		result := s.chunk.abort(ctx, refusal)
+		if ctx, done := s.reportChunkPanic(ctx, result); done {
 			return ctx
 		}
+
+		// A handler that answered the abort with a drop gets it.
+		if result != nil && s.drop(result.err) {
+			return ctx
+		}
+	}
+
+	// A dropped session does not read the chunk. It closes after this
+	// command, with the octets still on the wire.
+	if s.drop(refusal) {
+		return ctx
 	}
 
 	read, err := s.discardChunk(size)
@@ -490,6 +502,9 @@ func (s *session) reportChunkPanic(ctx context.Context, result *deliverResult) (
 // when the session read it, so the reply writes nothing there.
 func (s *session) replyChunkError(ctx context.Context, err error) context.Context {
 	if ctx, done := s.reportDeliveryPanic(ctx, err); done {
+		return ctx
+	}
+	if s.drop(err) {
 		return ctx
 	}
 

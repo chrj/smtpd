@@ -84,6 +84,8 @@ func TestLogHookError(t *testing.T) {
 		{name: "an Error joined with another error", err: errors.Join(reply, other), logged: true},
 		{name: "another error", err: other, logged: true},
 		{name: "nil", err: nil, logged: false},
+		{name: "ErrDropConnection", err: ErrDropConnection, logged: false},
+		{name: "ErrDropConnection wrapped", err: fmt.Errorf("a client on the block list: %w", ErrDropConnection), logged: false},
 	}
 
 	for _, tc := range tests {

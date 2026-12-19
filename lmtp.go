@@ -2,6 +2,7 @@ package smtpd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -87,6 +88,14 @@ func (s *session) replyDelivery(ctx context.Context, message string) context.Con
 		return s.reply(ctx, 250, message)
 	}
 
+	// A drop for any recipient comes before the first reply, so that no
+	// recipient reads a success on a connection that the server drops.
+	for i := range s.envelope.Recipients {
+		if err := s.envelope.recipientErr(i); errors.Is(err, ErrDropConnection) {
+			return s.replyError(ctx, err)
+		}
+	}
+
 	for i := range s.envelope.Recipients {
 		if err := s.envelope.recipientErr(i); err != nil {
 			ctx = s.replyError(ctx, err)
@@ -105,6 +114,9 @@ func (s *session) replyDelivery(ctx context.Context, message string) context.Con
 // The reply writes nothing to the log. The session wrote an error of the
 // handler there where it read it, through logHandlerError.
 func (s *session) replyDeliveryError(ctx context.Context, err error) context.Context {
+	if s.drop(err) {
+		return ctx
+	}
 	reply := hookReply(err)
 	if !s.perRecipient() {
 		return s.replyHook(ctx, reply)

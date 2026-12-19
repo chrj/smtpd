@@ -193,6 +193,12 @@ func (s *session) handleAUTH(ctx context.Context, cmd *command) context.Context 
 	var err error
 	ctx, err = s.server.authenticate(ctx, s.peer, username, password)
 	if err != nil {
+		// A drop is not a failed attempt, and it gets no 421 at the limit.
+		// The log leaves out the drop, and it keeps a fault joined with it.
+		if s.drop(err) {
+			logHookError(ctx, err)
+			return ctx
+		}
 		s.authFailures++
 		if s.server.tooManyAuthFailures(s.authFailures) {
 			// The attempt that reaches the limit takes this reply in the

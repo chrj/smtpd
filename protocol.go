@@ -20,6 +20,14 @@ func (s *session) handle(ctx context.Context, line string) context.Context {
 			if result.ctx != nil {
 				ctx = result.ctx
 			}
+
+			// A handler that asked for a drop gets it before the command,
+			// which gets no reply. The Disconnect hooks then run in the
+			// context of the handler, as after a drop at the end of a
+			// message.
+			if s.drop(result.err) {
+				return ctx
+			}
 		}
 	}
 

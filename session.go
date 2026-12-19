@@ -48,6 +48,10 @@ type session struct {
 	// command is done.
 	closeAfterCommand bool
 
+	// silent is set when a hook or a handler asked for ErrDropConnection. The
+	// session writes no more replies, and it closes after the command.
+	silent bool
+
 	// authFailures counts the AUTH commands of this session that the
 	// Authenticate hooks refused. Server.MaxAuthAttempts bounds it, and a
 	// successful AUTH sets it back to zero.
@@ -344,6 +348,13 @@ func (s *session) reset(ctx context.Context) context.Context {
 
 	ctx, done := s.reportChunkPanic(ctx, result)
 	s.envelope = nil
+
+	// A handler that returned a drop while the transfer ended here gets it.
+	// The session closes after the command, so the Reset hooks below still
+	// run first.
+	if result != nil {
+		s.drop(result.err)
+	}
 
 	if done {
 		// The panic closed the session, and the Disconnect hooks ran with
