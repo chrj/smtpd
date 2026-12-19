@@ -41,6 +41,13 @@ type session struct {
 	tls    bool
 	closed bool
 
+	// closeAfterCommand is set when a hook or a handler answered 421. RFC
+	// 5321 gives 421 the meaning "closing transmission channel", so the
+	// session ends after the command. A command can write more than one
+	// reply, as LMTP does for each recipient, so the close waits until the
+	// command is done.
+	closeAfterCommand bool
+
 	// authFailures counts the AUTH commands of this session that the
 	// Authenticate hooks refused. Server.MaxAuthAttempts bounds it, and a
 	// successful AUTH sets it back to zero.
@@ -304,6 +311,9 @@ func (s *session) serve(ctx context.Context) {
 
 		ctx = s.handle(ctx, line)
 
+		if s.closeAfterCommand {
+			ctx = s.close(ctx)
+		}
 		if s.closed {
 			return
 		}
