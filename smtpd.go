@@ -70,7 +70,12 @@ type Peer struct {
 // SMTP status code (for example 550 or 421) and Message is the text after
 // the code in the reply line. The session layer inspects the returned error
 // via errors.As: an Error produces "{Code} {Message}" on the wire, while
-// any other non-nil error is reported as a generic 502.
+// any other non-nil error gets "451 4.3.0" and goes to the log.
+//
+// A Code of 421 also ends the session. RFC 5321 gives 421 the meaning
+// "closing transmission channel", so the server closes the connection after
+// the command, as it does after a 421 of its own. In LMTP, every recipient
+// gets its reply first.
 //
 // Enhanced holds the RFC 3463 status code. It is optional: the zero value
 // takes the generic code for the class of Code, such as "5.0.0" for a 550.

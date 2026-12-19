@@ -92,7 +92,8 @@ type Fault struct {
 	// log.
 	//
 	// A nil Reply keeps the normal reply, so a fault with a Delay alone only
-	// slows the server down.
+	// slows the server down. A Reply with the code 421 also ends the
+	// session after the command, as the server does for every 421.
 	Reply error
 
 	// Times is the number of times that the fault applies, over all sessions

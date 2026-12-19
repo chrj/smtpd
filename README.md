@@ -157,6 +157,11 @@ runtime, the server walks each list in `Use` order; the first non-nil error
 short-circuits the phase and is returned to the client. `Server.Handler` (the
 terminal delivery function) runs after all middleware `Handler` stages succeed.
 
+An `smtpd.Error` with the code 421 also ends the session. RFC 5321 gives 421
+the meaning "closing transmission channel", so the server closes the
+connection after the reply, as it does after a 421 of its own. In LMTP, every
+recipient gets its reply first.
+
 ### Context flow
 
 Each accepted connection gets its own `context.Context`, derived from
@@ -1531,6 +1536,9 @@ srv.Config.Use(smtptest.Inject(
 srv.Start()
 defer srv.Close()
 ```
+
+A `Reply` with the code 421 also ends the session after the command, so a
+test can check how a client handles a server that shuts down in the middle.
 
 `Times` counts over all the sessions of the server, so a client that retries
 on a new connection still reaches the third try. A `Reply` that is not an

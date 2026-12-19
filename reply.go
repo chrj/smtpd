@@ -132,8 +132,12 @@ func (s *session) replyError(ctx context.Context, err error) context.Context {
 	return s.replyHook(ctx, hookReply(err))
 }
 
-// replyHook writes the reply that hookReply chose.
+// replyHook writes the reply that hookReply chose. A 421 from a hook or a
+// handler ends the session after the command, as the server's own 421 does.
 func (s *session) replyHook(ctx context.Context, reply Error) context.Context {
+	if reply.Code == 421 {
+		s.closeAfterCommand = true
+	}
 	return s.replyEnhanced(ctx, reply.Code, reply.enhanced(), reply.Message)
 }
 
