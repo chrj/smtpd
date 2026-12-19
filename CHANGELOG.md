@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   goroutine of its own needs no loop that sleeps and looks.
 - `smtptest.Message.Parse` reads the data of a message with `net/mail`, so a
   test can read the header fields and the body.
+- `smtptest.Server.Sessions` and `smtptest.Server.WaitSessions` give the
+  sessions that ended, each with the `Peer` at its end and the error that
+  ended it. A test can check how many connections a client opened, whether it
+  used STARTTLS, and whether it left a connection open.
 
 ## [2.8.0] - 2026-12-18
 
