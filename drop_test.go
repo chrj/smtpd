@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/chrj/smtpd/v2"
@@ -121,6 +122,18 @@ func TestDropConnection(t *testing.T) {
 				c.send("MAIL FROM:<sender@example.org>")
 				c.send("RCPT TO:<recipient@example.net>")
 				c.write([]byte("BDAT 6 LAST\r\nbody\r\n"))
+			},
+		},
+		{
+			// The drop is for the second recipient. The first one gets no
+			// 250 before it, so the client sees no success at all.
+			name:   "a later LMTP recipient",
+			server: &smtpd.Server{Handler: rejectRecipientAt(t, 1, smtpd.ErrDropConnection)},
+			lmtp:   true,
+			session: func(t *testing.T, c *rawClient) {
+				openLMTP(t, c, "one@example.net", "two@example.net")
+				c.send("DATA")
+				c.write([]byte("body\r\n.\r\n"))
 			},
 		},
 		{
@@ -313,4 +326,83 @@ func TestDropConnectionLogsAJoinedFault(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDropConnectionBDATHandlerAtAnAbort covers a BDAT handler that answers
+// the abort of its transfer with a drop. A chunk over MaxMessageSize aborts
+// the transfer, and the handler, which waits on its context, returns
+// ErrDropConnection. The client gets no 552.
+func TestDropConnectionBDATHandlerAtAnAbort(t *testing.T) {
+	t.Parallel()
+
+	ts := runserver(t, &smtpd.Server{
+		MaxMessageSize: 20,
+		Logger:         testLogger(t),
+		Handler: func(ctx context.Context, _ smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+			// The first chunk goes through a pipe with no buffer, so the
+			// handler takes it before it waits.
+			if _, err := io.ReadFull(env.Data, make([]byte, 5)); err != nil {
+				return ctx, err
+			}
+			<-ctx.Done()
+			return ctx, smtpd.ErrDropConnection
+		},
+	})
+
+	c := dialRaw(t, ts.Addr)
+	c.send("EHLO localhost")
+	c.send("MAIL FROM:<sender@example.org>")
+	c.send("RCPT TO:<recipient@example.net>")
+	if reply := bdat(t, c, "hello", false); !strings.HasPrefix(reply, "250") {
+		t.Fatalf("first BDAT reply = %q, want 250", reply)
+	}
+	c.write([]byte("BDAT 50 LAST\r\n" + strings.Repeat("a", 50)))
+	expectClosed(t, c)
+
+	if err := sessionErr(t, ts); !errors.Is(err, smtpd.ErrDropConnection) {
+		t.Errorf("Disconnect got %v, want an error that wraps %v", err, smtpd.ErrDropConnection)
+	}
+}
+
+// TestDropConnectionBDATHandlerBetweenCommands covers a BDAT handler that
+// returns a drop after the server answered a chunk, while the client sends
+// another command. The server finds the drop before it runs that command,
+// so RSET gets no 250.
+func TestDropConnectionBDATHandlerBetweenCommands(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		ts := runPipeServer(t, &smtpd.Server{
+			Logger: testLogger(t),
+			Handler: func(ctx context.Context, _ smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+				if _, err := io.ReadFull(env.Data, make([]byte, 5)); err != nil {
+					return ctx, err
+				}
+				<-release
+				return ctx, smtpd.ErrDropConnection
+			},
+		})
+
+		conn := dialPipe(t, ts)
+		c := &rawClient{t: t, conn: conn, br: bufio.NewReader(conn)}
+		c.banner = c.line()
+		c.send("EHLO localhost")
+		c.send("MAIL FROM:<sender@example.org>")
+		c.send("RCPT TO:<recipient@example.net>")
+		if reply := bdat(t, c, "hello", false); !strings.HasPrefix(reply, "250") {
+			t.Fatalf("BDAT reply = %q, want 250", reply)
+		}
+
+		// The handler returns, and its result waits for the next command.
+		close(release)
+		synctest.Wait()
+
+		c.write([]byte("RSET\r\n"))
+		expectClosed(t, c)
+
+		if err := sessionErr(t, ts); !errors.Is(err, smtpd.ErrDropConnection) {
+			t.Errorf("Disconnect got %v, want an error that wraps %v", err, smtpd.ErrDropConnection)
+		}
+	})
 }

@@ -411,7 +411,13 @@ func (s *session) chunkRefusal(size int64) error {
 // command with refusal.
 func (s *session) refuseChunk(ctx context.Context, size int64, last bool, refusal error) context.Context {
 	if s.chunk != nil {
-		if ctx, done := s.reportChunkPanic(ctx, s.chunk.abort(ctx, refusal)); done {
+		result := s.chunk.abort(ctx, refusal)
+		if ctx, done := s.reportChunkPanic(ctx, result); done {
+			return ctx
+		}
+
+		// A handler that answered the abort with a drop gets it.
+		if result != nil && s.drop(result.err) {
 			return ctx
 		}
 	}

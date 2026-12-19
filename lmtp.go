@@ -2,6 +2,7 @@ package smtpd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -85,6 +86,14 @@ func (s *session) perRecipient() bool {
 func (s *session) replyDelivery(ctx context.Context, message string) context.Context {
 	if !s.perRecipient() {
 		return s.reply(ctx, 250, message)
+	}
+
+	// A drop for any recipient comes before the first reply, so that no
+	// recipient reads a success on a connection that the server drops.
+	for i := range s.envelope.Recipients {
+		if err := s.envelope.recipientErr(i); errors.Is(err, ErrDropConnection) {
+			return s.replyError(ctx, err)
+		}
 	}
 
 	for i := range s.envelope.Recipients {

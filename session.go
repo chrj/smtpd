@@ -349,6 +349,13 @@ func (s *session) reset(ctx context.Context) context.Context {
 	ctx, done := s.reportChunkPanic(ctx, result)
 	s.envelope = nil
 
+	// A handler that returned a drop while the transfer ended here gets it.
+	// The session closes after the command, so the Reset hooks below still
+	// run first.
+	if result != nil {
+		s.drop(result.err)
+	}
+
 	if done {
 		// The panic closed the session, and the Disconnect hooks ran with
 		// it. A Reset hook after them would come out of order.
