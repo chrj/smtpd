@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-20
+
 ### Added
 
 - `Middleware.Quit` runs when the client sends `QUIT`, before the `221`
@@ -1142,7 +1144,8 @@ walkthrough.
 - `Peer.Password` — the password is still passed to the `Authenticate` hook but
   is no longer stored on `Peer`.
 
-[Unreleased]: https://github.com/chrj/smtpd/compare/v2.9.0...main
+[Unreleased]: https://github.com/chrj/smtpd/compare/v2.10.0...main
+[2.10.0]: https://github.com/chrj/smtpd/releases/tag/v2.10.0
 [2.9.0]: https://github.com/chrj/smtpd/releases/tag/v2.9.0
 [2.8.0]: https://github.com/chrj/smtpd/releases/tag/v2.8.0
 [2.7.1]: https://github.com/chrj/smtpd/releases/tag/v2.7.1
