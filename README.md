@@ -1732,6 +1732,17 @@ srv.StartSTARTTLS()
 defer srv.Close()
 ```
 
+The code under test can build the whole server, with a TLS configuration of
+its own. Put that server in `Config` and leave `TLS` nil: `StartTLS` and
+`StartSTARTTLS` then take `Config.TLSConfig`.
+
+```go
+srv := smtptest.NewUnstartedServer(nil)
+srv.Config = newServerUnderTest() // sets TLSConfig
+srv.StartSTARTTLS()
+defer srv.Close()
+```
+
 ### Recording in front of a real handler
 
 `Recorder.Handler` reads the body into memory and then puts an equal stream

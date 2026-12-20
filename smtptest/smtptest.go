@@ -69,15 +69,17 @@ type Server struct {
 	Listener net.Listener
 
 	// TLS is the TLS configuration of the server. Set it before a Start
-	// method to present your own certificate. StartTLS and StartSTARTTLS
-	// add the self-signed certificate for "localhost" only when this
-	// configuration holds no certificate of its own. TLS stays nil after a
-	// plain Start.
+	// method to present your own certificate. When it is nil, StartTLS and
+	// StartSTARTTLS take Config.TLSConfig, such as one that the code under
+	// test built. They add the self-signed certificate for "localhost" only
+	// when the configuration holds no certificate of its own. TLS stays nil
+	// after a plain Start.
 	TLS *tls.Config
 
 	// Config is the server under test. Change its fields and register
-	// middleware with Use before a Start method. The Start methods set
-	// Config.TLSConfig, so do not set that field yourself: set Server.TLS.
+	// middleware with Use before a Start method. StartTLS and StartSTARTTLS
+	// set Config.TLSConfig to TLS, and they take the TLSConfig that Config
+	// already holds when TLS is nil.
 	// They also add a Trace hook and a Disconnect hook, after the
 	// middleware of the test, that record each session for Sessions, and
 	// they wrap ConnContext to give each session a transcript of its own.
@@ -412,13 +414,17 @@ func (s *Server) ClientTLSConfig() *tls.Config {
 	}
 }
 
-// tlsConfig returns the TLS configuration for a Start method. It keeps a
-// certificate that the test supplied, and it adds the self-signed
-// certificate for "localhost" when the test supplied none.
+// tlsConfig returns the TLS configuration for a Start method: TLS, else the
+// TLS configuration that Config already holds. It keeps a certificate that
+// the test supplied, and it adds the self-signed certificate for "localhost"
+// when the test supplied none.
 func (s *Server) tlsConfig() *tls.Config {
-	if s.TLS != nil {
+	switch {
+	case s.TLS != nil:
 		s.TLS = s.TLS.Clone()
-	} else {
+	case s.Config.TLSConfig != nil:
+		s.TLS = s.Config.TLSConfig.Clone()
+	default:
 		s.TLS = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
 

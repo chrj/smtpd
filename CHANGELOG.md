@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   makes a slow `221`, a `Reply` gives an error in its place, and
   `smtpd.ErrDropConnection` closes the connection without the `221`.
 
+### Changed
+
+- `smtptest.Server.StartTLS` and `StartSTARTTLS` take the `TLSConfig` that
+  `Config` already holds when `TLS` is nil, such as one that the code under
+  test built. Before, they replaced it with the self-signed certificate for
+  `localhost`. `TLS` still comes first when both are set.
+
 ### Fixed
 
 - `Shutdown` could return while the session of a connection that the server
