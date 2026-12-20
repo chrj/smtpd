@@ -958,6 +958,44 @@ func TestTLSListener(t *testing.T) {
 
 }
 
+// TestShutdownJustAfterAccept calls Shutdown while the server starts the
+// session of a connection that it just accepted. That session takes the
+// count of live sessions up from zero, and Shutdown waits on the count. The
+// count must go up before Shutdown waits on it, or Shutdown can return while
+// the session still starts.
+//
+// The fault this guards against is a data race, so it shows under the race
+// detector alone.
+func TestShutdownJustAfterAccept(t *testing.T) {
+	t.Parallel()
+
+	for range 20 {
+		accepted := make(chan struct{})
+		ts := smtptest.NewUnstartedServer(nil)
+		ts.Config.Logger = testLogger(t)
+		ts.Config.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
+			close(accepted)
+			return ctx
+		}
+		ts.Start()
+
+		conn, err := net.Dial("tcp", ts.Addr)
+		if err != nil {
+			t.Fatalf("dial %s: %v", ts.Addr, err)
+		}
+		<-accepted
+
+		// A deadline this short makes Shutdown close the connection that
+		// is still open, so it returns at once.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+		_ = ts.Config.Shutdown(ctx)
+		cancel()
+
+		_ = conn.Close()
+		ts.Close()
+	}
+}
+
 func TestShutdown(t *testing.T) {
 	t.Parallel()
 

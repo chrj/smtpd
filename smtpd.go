@@ -665,6 +665,14 @@ func (srv *Server) tooManyCommands(read int) bool {
 	return srv.MaxCommands > 0 && read >= srv.MaxCommands
 }
 
+// trackSession adds s to the live sessions and counts it in wg, unless the
+// server shuts down. It reports whether it did. The caller then calls
+// wg.Done when the session ends.
+//
+// The count goes up while mu is held. Shutdown takes mu before it waits on
+// wg, so it always sees the count. A count that went up after the unlock
+// could meet a Wait that began at zero, and Shutdown would return while the
+// session still starts.
 func (srv *Server) trackSession(s *session, cancel context.CancelFunc) bool {
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
@@ -675,6 +683,7 @@ func (srv *Server) trackSession(s *session, cancel context.CancelFunc) bool {
 		srv.active = make(map[*session]context.CancelFunc)
 	}
 	srv.active[s] = cancel
+	srv.wg.Add(1)
 	return true
 }
 
@@ -920,7 +929,8 @@ func (srv *Server) Serve(l net.Listener) error {
 			return ErrServerClosed
 		}
 
-		srv.wg.Go(func() {
+		go func() {
+			defer srv.wg.Done()
 			defer srv.untrackSession(s)
 			defer cancel()
 			if limiter != nil {
@@ -934,7 +944,7 @@ func (srv *Server) Serve(l net.Listener) error {
 			} else {
 				s.serve(ctx)
 			}
-		})
+		}()
 	}
 }
 

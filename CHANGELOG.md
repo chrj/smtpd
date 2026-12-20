@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Shutdown` could return while the session of a connection that the server
+  had just accepted still started. The server counted that session after it
+  released the lock that `Shutdown` takes, so `Shutdown` could wait with a
+  count of zero. The race detector reported it.
+
 ## [2.9.0] - 2026-12-19
 
 ### Added
