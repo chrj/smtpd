@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   had just accepted still started. The server counted that session after it
   released the lock that `Shutdown` takes, so `Shutdown` could wait with a
   count of zero. The race detector reported it.
+- An `smtpd.Error` with no `Enhanced` code, whose `Message` starts with a
+  status code of the class of `Code`, keeps that code. The server added the
+  generic code in front of it, so the reply carried two codes, such as
+  `550 5.0.0 5.1.1 No such user`. Now it sends `550 5.1.1 No such user`.
 
 ## [2.9.0] - 2026-12-19
 

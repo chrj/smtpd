@@ -271,6 +271,115 @@ func TestMiddlewareErrorTakesDefaultEnhancedStatusCode(t *testing.T) {
 	}
 }
 
+// TestMiddlewareErrorWithStatusCodeInMessage proves that the server adds no
+// generic status code before a message that starts with a code of its own.
+// The reply then carries one code, not two. RFC 2034 section 4 asks that the
+// class of the code agree with the reply code, and RFC 3463 section 2 allows
+// one to three digits without a leading zero in each sub-code. A message
+// that starts with anything else gets the generic code in front, as before.
+func TestMiddlewareErrorWithStatusCodeInMessage(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		greeting string
+		code     int
+		message  string
+		want     string
+	}{
+		{
+			name:     "status code",
+			greeting: "EHLO localhost",
+			code:     550,
+			message:  "5.1.1 No such user",
+			want:     "550 5.1.1 No such user",
+		},
+		{
+			name:     "temporary status code",
+			greeting: "EHLO localhost",
+			code:     450,
+			message:  "4.4.5 Rate limit exceeded",
+			want:     "450 4.4.5 Rate limit exceeded",
+		},
+		{
+			name:     "three digits in each sub-code",
+			greeting: "EHLO localhost",
+			code:     550,
+			message:  "5.123.456 Local reason",
+			want:     "550 5.123.456 Local reason",
+		},
+		{
+			name:     "status code alone",
+			greeting: "EHLO localhost",
+			code:     550,
+			message:  "5.1.1",
+			want:     "550 5.1.1",
+		},
+		{
+			name:     "after HELO",
+			greeting: "HELO localhost",
+			code:     550,
+			message:  "5.1.1 No such user",
+			want:     "550 5.1.1 No such user",
+		},
+		{
+			name:     "class of another reply code",
+			greeting: "EHLO localhost",
+			code:     550,
+			message:  "4.7.1 Try again later",
+			want:     "550 5.0.0 4.7.1 Try again later",
+		},
+		{
+			name:     "leading zero",
+			greeting: "EHLO localhost",
+			code:     550,
+			message:  "5.01.1 No such user",
+			want:     "550 5.0.0 5.01.1 No such user",
+		},
+		{
+			name:     "four digits",
+			greeting: "EHLO localhost",
+			code:     550,
+			message:  "5.1.1000 No such user",
+			want:     "550 5.0.0 5.1.1000 No such user",
+		},
+		{
+			name:     "two sub-codes",
+			greeting: "EHLO localhost",
+			code:     550,
+			message:  "5.1 is not supported",
+			want:     "550 5.0.0 5.1 is not supported",
+		},
+		{
+			name:     "no space after the code",
+			greeting: "EHLO localhost",
+			code:     550,
+			message:  "5.1.1: no such user",
+			want:     "550 5.0.0 5.1.1: no such user",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			srv := runserver(t, &smtpd.Server{Logger: testLogger(t)}, smtpd.Middleware{
+				CheckRecipient: func(ctx context.Context, _ smtpd.Peer, _ string) (context.Context, error) {
+					return ctx, smtpd.Error{Code: tc.code, Message: tc.message}
+				},
+			})
+			c := dialRaw(t, srv.Addr)
+
+			c.send(tc.greeting)
+			c.send("MAIL FROM:<sender@example.org>")
+
+			if got := c.send("RCPT TO:<recipient@example.net>"); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestPlainErrorTakesEnhancedStatusCode proves that an error which is not an
 // smtpd.Error also reaches the client with a status code. The server reports
 // those as 451 4.3.0, a local error in processing.

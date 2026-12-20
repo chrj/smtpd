@@ -82,6 +82,10 @@ type Peer struct {
 // Set it to give the client a precise reason, such as {5, 7, 1} for a
 // refused relay.
 //
+// A Message that starts with a status code of the class of Code, such as
+// "5.1.1 No such user" for a 550, keeps that code. The server then adds no
+// generic code in front of it.
+//
 // The server writes the status code only to a client that sent EHLO, and
 // only after that command. See EnhancedCode.
 type Error struct {
@@ -102,10 +106,15 @@ func (e Error) Error() string {
 }
 
 // enhanced gives the status code to write for this error. An error that
-// carries none takes the generic code for the class of Code.
+// carries none takes the generic code for the class of Code, unless Message
+// starts with a status code of that class. Such a message goes to the client
+// as it is, so the reply carries one status code and not two.
 func (e Error) enhanced() EnhancedCode {
 	if e.Enhanced.valid() {
 		return e.Enhanced
+	}
+	if startsWithStatusCode(e.Code, e.Message) {
+		return EnhancedCode{}
 	}
 	return defaultEnhancedCode(e.Code)
 }
