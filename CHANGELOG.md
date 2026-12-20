@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Middleware.Quit` runs when the client sends `QUIT`, before the `221`
+  reply. An error from the hook replaces the reply, and
+  `smtpd.ErrDropConnection` closes the connection without one. The session
+  ends after `QUIT` in each case.
+
 ### Fixed
 
 - `Shutdown` could return while the session of a connection that the server

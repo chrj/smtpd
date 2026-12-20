@@ -149,6 +149,7 @@ type Middleware struct {
     Handler            Handler                              // pre-deliver stage
     Reset              func(ctx, peer) ctx
     Trace              func(ctx, peer, line TraceLine)      // every command and reply line
+    Quit               func(ctx, peer) (ctx, error)         // before the reply to QUIT
     Disconnect         func(ctx, peer, err error)
 }
 ```
@@ -378,12 +379,14 @@ flowchart TD
     serverHandler --> rset["RSET"]
     rset --> resetHook["Reset"]
     resetHook --> mailFrom
+    serverHandler --> quit["QUIT"]
+    quit --> quitHook["Quit"]
 
     classDef phase fill:#1d4ed8,stroke:#1e3a8a,color:#ffffff;
     classDef hook fill:#f59e0b,stroke:#92400e,color:#111827;
 
-    class accept,helo,starttls,auth,vrfy,mailFrom,rcptTo,data,bdat,rset phase;
-    class checkConnection,checkHelo,authenticate,verifyHook,checkSender,checkRecipient,checkDataPreflight,middlewareHandler,serverHandler,resetHook hook;
+    class accept,helo,starttls,auth,vrfy,mailFrom,rcptTo,data,bdat,rset,quit phase;
+    class checkConnection,checkHelo,authenticate,verifyHook,checkSender,checkRecipient,checkDataPreflight,middlewareHandler,serverHandler,resetHook,quitHook hook;
 ```
 
 Blue boxes are SMTP phases; amber boxes are middleware hooks. The `Envelope`
@@ -402,6 +405,13 @@ send it at any time, and it changes nothing that the transaction holds.
 `Disconnect` always runs exactly once per session. `err` is nil on clean
 shutdown (QUIT or server `Shutdown`); non-nil if a TLS/read/DATA error
 terminated the session, or a `PanicError` if a hook panicked.
+
+`Quit` runs when the client sends `QUIT`, before the `221` reply. The session
+ends after `QUIT`, whatever the hook returns, and a session that ends without
+`QUIT` runs no `Quit` hook. An error from the hook replaces the `221`, as the
+error of any other hook replaces its reply. RFC 5321 asks for the `221`, so
+such a hook stands for a server that breaks the rule, such as in a test of a
+client.
 
 ### STARTTLS
 
