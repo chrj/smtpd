@@ -1576,6 +1576,7 @@ delay before the reply, or both:
 | `AtRcpt` | RCPT TO. `Addr` limits the fault to one recipient. |
 | `AtData` | DATA, before 354, and the first BDAT chunk. |
 | `AtMessage` | The end of the message: the final dot of DATA, or BDAT LAST. |
+| `AtQuit` | QUIT, in the place of 221. The session ends after it. |
 
 ```go
 srv := smtptest.NewUnstartedPipeServer(rec.Handler)

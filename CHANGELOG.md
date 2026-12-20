@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reply. An error from the hook replaces the reply, and
   `smtpd.ErrDropConnection` closes the connection without one. The session
   ends after `QUIT` in each case.
+- `smtptest.AtQuit` is a fault phase for the reply to `QUIT`. A `Delay` there
+  makes a slow `221`, a `Reply` gives an error in its place, and
+  `smtpd.ErrDropConnection` closes the connection without the `221`.
 
 ### Fixed
 

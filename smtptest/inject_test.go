@@ -140,6 +140,15 @@ func TestInjectReply(t *testing.T) {
 				return sendMessage(c, "recipient@example.net")
 			},
 		},
+		{
+			name: "AtQuit",
+			at:   smtptest.AtQuit,
+			run: func(t *testing.T, srv *smtptest.Server) error {
+				c := srv.Dial()
+				defer func() { _ = c.Close() }()
+				return c.Quit()
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -175,6 +184,7 @@ func TestInjectDelay(t *testing.T) {
 		{name: "AtRcpt", at: smtptest.AtRcpt},
 		{name: "AtData", at: smtptest.AtData},
 		{name: "AtMessage", at: smtptest.AtMessage},
+		{name: "AtQuit", at: smtptest.AtQuit},
 	}
 
 	for _, tc := range tests {
@@ -443,7 +453,7 @@ func TestInjectPanics(t *testing.T) {
 		{
 			name:  "no phase",
 			fault: smtptest.Fault{Reply: refusal},
-			want:  "smtptest: Inject: fault 0: field At is Phase(0), want a phase from AtConnect to AtMessage",
+			want:  "smtptest: Inject: fault 0: field At is Phase(0), want a phase from AtConnect to AtQuit",
 		},
 		{
 			name:  "Addr at a phase without an address",
