@@ -55,11 +55,13 @@ func startsWithStatusCode(code int, message string) bool {
 	if class != 2 && class != 4 && class != 5 {
 		return false
 	}
-	if len(message) < 2 || message[0] != byte('0'+class) || message[1] != '.' {
+
+	rest, ok := strings.CutPrefix(message, strconv.Itoa(class)+".")
+	if !ok {
 		return false
 	}
 
-	rest, ok := cutSubCode(message[2:])
+	rest, ok = cutSubCode(rest)
 	if !ok || !strings.HasPrefix(rest, ".") {
 		return false
 	}
