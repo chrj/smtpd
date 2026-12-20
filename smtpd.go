@@ -65,7 +65,7 @@ type Peer struct {
 
 // Error is the SMTP protocol error returned by middleware phase hooks
 // (CheckConnection, CheckHelo, CheckSender, CheckRecipient,
-// CheckDataPreflight, Authenticate, Verify)
+// CheckDataPreflight, Authenticate, Verify, Quit)
 // and by Handler to signal a wire-level rejection. Code is the 3-digit
 // SMTP status code (for example 550 or 421) and Message is the text after
 // the code in the reply line. The session layer inspects the returned error
@@ -255,6 +255,22 @@ type Middleware struct {
 	// The server recovers a panic in a Trace hook and writes it to the log,
 	// and the session goes on. The hooks after it still run.
 	Trace func(ctx context.Context, peer Peer, line TraceLine)
+
+	// Quit runs when the client sends QUIT, before the 221 reply. The
+	// session ends after QUIT, whatever the hooks return, as RFC 5321
+	// section 4.1.1.10 asks. A session that ends without QUIT, such as at
+	// Shutdown, runs no Quit hook.
+	//
+	// An error replaces the 221 reply: an Error gives its reply, and
+	// ErrDropConnection closes the connection without a reply. Any other
+	// error gets 451 4.3.0 and goes to the log. RFC 5321 asks for the 221,
+	// so a hook that returns an error stands for a server that breaks the
+	// rule, such as in a test of a client.
+	//
+	// The hooks run in Use order. The first error ends the phase. The
+	// Disconnect hooks run after them and get the context that they
+	// returned.
+	Quit func(ctx context.Context, peer Peer) (context.Context, error)
 
 	// Disconnect runs exactly once per session, after the final reply is
 	// flushed and before the underlying connection is closed. err is nil
@@ -482,6 +498,7 @@ type Server struct {
 	resetters          []func(ctx context.Context, peer Peer) context.Context
 	disconnecters      []func(ctx context.Context, peer Peer, err error)
 	tracers            []func(ctx context.Context, peer Peer, line TraceLine)
+	quitters           []func(ctx context.Context, peer Peer) (context.Context, error)
 
 	mu         sync.Mutex
 	listener   net.Listener
@@ -527,6 +544,9 @@ func (srv *Server) Use(m Middleware) *Server {
 	}
 	if m.Trace != nil {
 		srv.tracers = append(srv.tracers, m.Trace)
+	}
+	if m.Quit != nil {
+		srv.quitters = append(srv.quitters, m.Quit)
 	}
 	return srv
 }
@@ -583,6 +603,17 @@ func (srv *Server) checkDataPreflight(ctx context.Context, peer Peer, env *Envel
 	for _, h := range srv.preflightCheckers {
 		view := env.preflightCopy()
 		ctx, err = h(ctx, peer, &view)
+		if err != nil {
+			return ctx, err
+		}
+	}
+	return ctx, nil
+}
+
+func (srv *Server) quit(ctx context.Context, peer Peer) (context.Context, error) {
+	var err error
+	for _, h := range srv.quitters {
+		ctx, err = h(ctx, peer)
 		if err != nil {
 			return ctx, err
 		}

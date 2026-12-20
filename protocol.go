@@ -210,6 +210,13 @@ func (s *session) handleNOOP(ctx context.Context, cmd *command) context.Context 
 
 func (s *session) handleQUIT(ctx context.Context, cmd *command) context.Context {
 	ctx, _ = phasedLoggerFromContext(ctx, "quit")
+
+	ctx, err := s.server.quit(ctx, s.peer)
+	if err != nil {
+		ctx = s.replyError(ctx, err)
+		return s.close(ctx)
+	}
+
 	ctx = s.replyEnhanced(ctx, 221, EnhancedCode{2, 0, 0}, "OK, bye")
 	return s.close(ctx)
 }

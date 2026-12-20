@@ -47,6 +47,13 @@ const (
 	// of DATA, or to BDAT LAST. The fault reads the message before it applies,
 	// and the handlers after it read the same bytes.
 	AtMessage
+
+	// AtQuit is the reply to QUIT, in the place of 221. The session ends
+	// after QUIT, whatever the fault gives. A Delay there makes a slow 221. A
+	// Reply stands for a server that answers QUIT with an error, and
+	// smtpd.ErrDropConnection for one that closes the connection without
+	// the 221.
+	AtQuit
 )
 
 // String gives the name of the constant, such as "AtRcpt".
@@ -66,6 +73,8 @@ func (p Phase) String() string {
 		return "AtData"
 	case AtMessage:
 		return "AtMessage"
+	case AtQuit:
+		return "AtQuit"
 	}
 	return fmt.Sprintf("Phase(%d)", int(p))
 }
@@ -196,14 +205,19 @@ func Inject(faults ...Fault) smtpd.Middleware {
 			return ctx, apply(ctx, fs, "")
 		}
 	}
+	if fs := byPhase[AtQuit]; fs != nil {
+		m.Quit = func(ctx context.Context, _ smtpd.Peer) (context.Context, error) {
+			return ctx, apply(ctx, fs, "")
+		}
+	}
 
 	return m
 }
 
 // validate returns the error of a Fault that Inject cannot apply.
 func (f Fault) validate() error {
-	if f.At < AtConnect || f.At > AtMessage {
-		return fmt.Errorf("field At is %v, want a phase from AtConnect to AtMessage", f.At)
+	if f.At < AtConnect || f.At > AtQuit {
+		return fmt.Errorf("field At is %v, want a phase from AtConnect to AtQuit", f.At)
 	}
 	if f.Addr != "" && f.At != AtMail && f.At != AtRcpt {
 		return fmt.Errorf("field Addr applies only at AtMail and AtRcpt, not at %v", f.At)
