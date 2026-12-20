@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection from that address. A test can then cover a check that goes by
   the IP address of the client, such as `middleware.Greylist`, on the fake
   clock of a `testing/synctest` bubble.
+- `smtptest.Session.Replies` gives the reply lines of the server from the
+  transcript of a session, as `Commands` gives the commands of the client.
 
 ### Fixed
 

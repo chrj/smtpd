@@ -286,6 +286,75 @@ func TestSessionCommands(t *testing.T) {
 	}
 }
 
+// TestSessionReplies checks that Replies gives each line that the server
+// wrote, in order, with each line of a multi-line reply on its own. The last
+// line is the reply that ended the session.
+func TestSessionReplies(t *testing.T) {
+	greeting := []string{
+		"220 localhost ESMTP ready.",
+		"250-localhost",
+		"250-SIZE 10240000",
+		"250-8BITMIME",
+		"250-BINARYMIME",
+		"250-CHUNKING",
+		"250-PIPELINING",
+		"250 ENHANCEDSTATUSCODES",
+	}
+
+	tests := []struct {
+		name   string
+		faults []smtptest.Fault
+		end    func(c *smtp.Client) error
+		want   []string
+	}{
+		{
+			name: "QUIT",
+			end:  func(c *smtp.Client) error { return c.Quit() },
+			want: append(slices.Clone(greeting), "221 2.0.0 OK, bye"),
+		},
+		{
+			name: "a 421 that ends the session",
+			faults: []smtptest.Fault{{
+				At:    smtptest.AtMail,
+				Reply: smtpd.Error{Code: 421, Enhanced: smtpd.EnhancedCode{4, 3, 2}, Message: "Closing"},
+			}},
+			end: func(c *smtp.Client) error {
+				if err := c.Mail("sender@example.org"); err == nil {
+					return errors.New("MAIL FROM: got no error, want the 421")
+				}
+				return nil
+			},
+			want: append(slices.Clone(greeting), "421 4.3.2 Closing"),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := smtptest.NewUnstartedPipeServer(nil)
+				srv.Config.Use(smtptest.Inject(tc.faults...))
+				srv.Start()
+				defer srv.Close()
+
+				c := srv.Dial()
+				defer func() { _ = c.Close() }()
+				hello(t, c.Hello)
+				if err := tc.end(c); err != nil {
+					t.Fatalf("end the session: %v", err)
+				}
+
+				sessions, err := srv.WaitSessions(t.Context(), 1)
+				if err != nil {
+					t.Fatalf("WaitSessions: %v", err)
+				}
+				if got := sessions[0].Replies(); !slices.Equal(got, tc.want) {
+					t.Errorf("Replies: got %q, want %q", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
 // TestSessionTranscriptAfterARefusal checks that the transcript shows a
 // refusal, and what the client did after it.
 func TestSessionTranscriptAfterARefusal(t *testing.T) {

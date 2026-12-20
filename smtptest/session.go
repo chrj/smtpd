@@ -54,6 +54,25 @@ func (s Session) Commands() []string {
 	return commands
 }
 
+// Replies returns the lines that the server wrote, in order, from the
+// greeting to the last reply. Each line of a multi-line reply, such as the
+// reply to EHLO, is an item of its own. Use it to check the reply that a
+// client got, such as the last one before the server ended the session:
+//
+//	replies := session.Replies()
+//	if got := replies[len(replies)-1]; got != "421 4.3.2 Closing" {
+//		t.Errorf("last reply: got %q", got)
+//	}
+func (s Session) Replies() []string {
+	var replies []string
+	for _, line := range s.Transcript {
+		if !line.FromClient {
+			replies = append(replies, line.Text)
+		}
+	}
+	return replies
+}
+
 // Sessions returns a copy of the sessions that ended, in the order that they
 // ended. A session that is still open is not in the list.
 //
