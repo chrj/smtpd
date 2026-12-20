@@ -1496,6 +1496,11 @@ if !slices.Contains(commands, "QUIT") {
 }
 ```
 
+`Replies` gives the reply lines of the server alone, from the greeting to
+the last reply. Each line of a multi-line reply is an item of its own. Use
+it to check the reply that a client got, such as the last one before the
+server ended the session.
+
 The transcript holds no octets of a message, and the server replaces the
 credentials of AUTH.
 
