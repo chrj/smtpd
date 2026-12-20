@@ -1223,6 +1223,12 @@ for the class of `Code`, which RFC 3463 section 3.1 writes as `x.0.0`. The
 example above sends `550 5.0.0 Relay access denied` without the `Enhanced`
 field.
 
+A `Message` that starts with a status code of the class of `Code` keeps that
+code, and the server adds no generic code in front of it. So
+`smtpd.Error{Code: 550, Message: "5.1.1 No such user"}` sends
+`550 5.1.1 No such user`. The server sends such a message as it is, also to
+a client that sent `HELO`.
+
 The server leaves the status code out in three places, because
 [RFC 2034](https://www.rfc-editor.org/rfc/rfc2034) does:
 
