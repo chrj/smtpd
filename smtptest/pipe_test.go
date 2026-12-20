@@ -275,7 +275,8 @@ func TestPipeServerPipelining(t *testing.T) {
 
 // TestPipeServerPeerAddr verifies that the server reads PeerAddr as the
 // address of the client, and that each connection keeps the address that the
-// field held when it opened.
+// field held when it opened. A later change to the address in the field does
+// not reach a connection that is open.
 func TestPipeServerPeerAddr(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rec := &smtptest.Recorder{}
@@ -283,9 +284,11 @@ func TestPipeServerPeerAddr(t *testing.T) {
 		defer srv.Close()
 
 		first := srv.Dial()
-		srv.PeerAddr = &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 2525}
+		addr := &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 2525}
+		srv.PeerAddr = addr
 		second := srv.Dial()
-		srv.PeerAddr = &net.TCPAddr{IP: net.ParseIP("2001:db8::1"), Port: 2525}
+		addr.IP[len(addr.IP)-1] = 11
+		addr.Port = 2526
 
 		deliver(t, first)
 		deliver(t, second)

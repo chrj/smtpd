@@ -75,8 +75,9 @@ type Server struct {
 	// address of the pipe, which carries no IP address.
 	//
 	// Set it before Dial or DialContext. Each connection keeps the address
-	// that the field held when it opened, so a test can change the field
-	// between two connections. A TCP connection gets the address of the
+	// that the field held when it opened, and it keeps a copy of a
+	// *net.TCPAddr. So a test can change the field, or the TCP address in
+	// it, between two connections. A TCP connection gets the address of the
 	// client from the system, so a dial to a TCP server fails while the
 	// field is set.
 	PeerAddr net.Addr

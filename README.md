@@ -1790,7 +1790,8 @@ A pipe server differs from a TCP server in these ways:
   The server then treats each connection as a TCP connection from that
   address: `Peer.Addr`, the hooks that check the client, such as
   `middleware.IPAddressRateLimit`, and the trust in a proxy go by it. Each
-  connection keeps the address that the field held when it opened. XCLIENT
+  connection keeps the address that the field held when it opened, and a
+  later change to a `*net.TCPAddr` in the field does not reach it. XCLIENT
   changes a TCP address, so a test of XCLIENT needs `PeerAddr`.
 * Each direction of a pipe holds 64 KiB. A write waits while that buffer is
   full, as a write to a TCP socket does. A write after the other end closed
