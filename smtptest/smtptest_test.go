@@ -275,6 +275,51 @@ func TestServerCustomCertificate(t *testing.T) {
 	}
 }
 
+// TestServerConfigTLSConfig makes sure that StartSTARTTLS and StartTLS take
+// a TLS configuration that the code under test set on Config, when TLS is
+// nil. TLS still comes first when both are set.
+func TestServerConfigTLSConfig(t *testing.T) {
+	expired := expiredCert(t)
+
+	tests := []struct {
+		name         string
+		start        func(*smtptest.Server)
+		tls          *tls.Config
+		wantNotAfter time.Time
+	}{
+		{
+			name:         "STARTTLS",
+			start:        (*smtptest.Server).StartSTARTTLS,
+			wantNotAfter: expired.Leaf.NotAfter,
+		},
+		{
+			name:         "implicit TLS",
+			start:        (*smtptest.Server).StartTLS,
+			wantNotAfter: expired.Leaf.NotAfter,
+		},
+		{
+			name:         "TLS comes first",
+			start:        (*smtptest.Server).StartSTARTTLS,
+			tls:          &tls.Config{},
+			wantNotAfter: time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := smtptest.NewUnstartedServer(nil)
+			srv.Config.TLSConfig = &tls.Config{Certificates: []tls.Certificate{expired}}
+			srv.TLS = tt.tls
+			tt.start(srv)
+			defer srv.Close()
+
+			if got := srv.Certificate().NotAfter; !got.Equal(tt.wantNotAfter) {
+				t.Errorf("NotAfter: got %v, want %v", got, tt.wantNotAfter)
+			}
+		})
+	}
+}
+
 func TestServerHostAndPort(t *testing.T) {
 	srv := smtptest.NewServer(nil)
 	defer srv.Close()

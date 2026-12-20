@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the IP address of the client, such as `middleware.Greylist`, on the fake
   clock of a `testing/synctest` bubble.
 
+### Changed
+
+- `smtptest.Server.StartTLS` and `StartSTARTTLS` take the `TLSConfig` that
+  `Config` already holds when `TLS` is nil, such as one that the code under
+  test built. Before, they replaced it with the self-signed certificate for
+  `localhost`. `TLS` still comes first when both are set.
+
 ### Fixed
 
 - `Shutdown` could return while the session of a connection that the server
