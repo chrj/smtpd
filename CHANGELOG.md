@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `smtptest.AtQuit` is a fault phase for the reply to `QUIT`. A `Delay` there
   makes a slow `221`, a `Reply` gives an error in its place, and
   `smtpd.ErrDropConnection` closes the connection without the `221`.
+- `smtptest.Server.PeerAddr` gives the connections of a pipe server the
+  address of a client. The server then treats each connection as a TCP
+  connection from that address. A test can then cover a check that goes by
+  the IP address of the client, such as `middleware.Greylist`, on the fake
+  clock of a `testing/synctest` bubble.
 
 ### Fixed
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 
 	"github.com/chrj/smtpd/v2"
@@ -69,7 +70,10 @@ func NewPipeTLSServer(h smtpd.Handler) *Server {
 //
 // A pipe carries no IP address. Peer.Addr is the address of the pipe, and
 // the server trusts the connection to send XCLIENT and a PROXY header, as it
-// trusts a unix socket.
+// trusts a unix socket. Set PeerAddr to give the connections the address of
+// a client, such as a TCP address. The server then treats each connection as
+// a TCP connection from that address. XCLIENT changes a TCP address, so a
+// test of XCLIENT needs PeerAddr.
 //
 // Each direction of a pipe holds 64 KiB, and a write waits while that buffer
 // is full, as a write to a TCP socket does. A write after the other end
@@ -119,8 +123,11 @@ func (l *pipeListener) Addr() net.Addr {
 }
 
 // dial makes a pipe and waits until Accept takes the server end of it. It
-// returns the client end.
-func (l *pipeListener) dial(ctx context.Context) (net.Conn, error) {
+// returns the client end. A peer that is not nil becomes the address of the
+// client on both ends: the remote address of the server end, and the local
+// address of the client end. Each end gets a copy of a *net.TCPAddr of its
+// own, so a later change to peer does not reach the connection.
+func (l *pipeListener) dial(ctx context.Context, peer net.Addr) (net.Conn, error) {
 	// A select takes a ready case at random, and a waiting Accept makes the
 	// hand-over ready. A closed listener and an ended context must fail the
 	// dial every time, so they are looked at first.
@@ -129,6 +136,10 @@ func (l *pipeListener) dial(ctx context.Context) (net.Conn, error) {
 	}
 
 	client, server := newPipe()
+	if peer != nil {
+		client.local = copyAddr(peer)
+		server.remote = copyAddr(peer)
+	}
 
 	select {
 	case l.conns <- server:
@@ -155,6 +166,19 @@ func (l *pipeListener) dialErr(ctx context.Context) error {
 		return fmt.Errorf("smtptest: dial the pipe: the server accepted no connection before the context ended: %w", err)
 	}
 	return nil
+}
+
+// copyAddr returns a copy of addr that a change to addr does not reach. A
+// *net.TCPAddr holds its IP in a slice, so the copy gets a slice of its own.
+// An address of another type comes back as it is.
+func copyAddr(addr net.Addr) net.Addr {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return addr
+	}
+	c := *tcp
+	c.IP = slices.Clone(tcp.IP)
+	return &c
 }
 
 // pipeAddr is the address of the listener and of both ends of a pipe.

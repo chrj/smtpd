@@ -33,7 +33,7 @@ func TestPipeListenerCloseReleasesAWaitingCall(t *testing.T) {
 		{
 			name: "dial",
 			call: func(l *pipeListener) error {
-				_, err := l.dial(context.Background())
+				_, err := l.dial(context.Background(), nil)
 				return err
 			},
 		},
@@ -77,7 +77,7 @@ func TestPipeListenerDialStopsAtTheContext(t *testing.T) {
 
 		start := time.Now()
 
-		_, err := l.dial(ctx)
+		_, err := l.dial(ctx, nil)
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("dial: got %v, want an error that wraps %v", err, context.DeadlineExceeded)
 		}
@@ -127,7 +127,7 @@ func TestPipeListenerDialWithAnEndedContext(t *testing.T) {
 		for i := range 100 {
 			synctest.Wait()
 
-			conn, err := l.dial(ctx)
+			conn, err := l.dial(ctx, nil)
 			if conn != nil {
 				_ = conn.Close()
 			}

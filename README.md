@@ -1562,10 +1562,12 @@ srv.Config.Use(middleware.CheckRecipient(func(_ context.Context, _ smtpd.Peer, a
 }))
 ```
 
-On a pipe server, `middleware.Greylist` lets every client pass: it greylists
-by IP address, and a pipe connection has none. On a TCP server it greylists,
-but the test then waits for its delay in real time. To test the
-retries of a client without a wait, use a fault with `Times`, below.
+`middleware.Greylist` greylists by the IP address of the client. A pipe
+connection has none, so on a pipe server Greylist lets every client pass,
+unless `PeerAddr` gives the connections an address. With `PeerAddr`, a test
+in a `testing/synctest` bubble waits out the delay of Greylist on the fake
+clock. On a TCP server, the test waits for the delay in real time. To test
+the retries of a client without Greylist, use a fault with `Times`, below.
 
 ### Faults: error replies and delays
 
@@ -1778,7 +1780,19 @@ A pipe server differs from a TCP server in these ways:
   `DialContext` open the connections.
 * `Peer.Addr` is the address of the pipe and carries no IP address. The
   server trusts the connection to send XCLIENT and a PROXY header, as it
-  trusts a unix socket.
+  trusts a unix socket. Set `PeerAddr` to give the connections the address
+  of a client:
+
+  ```go
+  srv.PeerAddr = &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 2525}
+  ```
+
+  The server then treats each connection as a TCP connection from that
+  address: `Peer.Addr`, the hooks that check the client, such as
+  `middleware.IPAddressRateLimit`, and the trust in a proxy go by it. Each
+  connection keeps the address that the field held when it opened, and a
+  later change to a `*net.TCPAddr` in the field does not reach it. XCLIENT
+  changes a TCP address, so a test of XCLIENT needs `PeerAddr`.
 * Each direction of a pipe holds 64 KiB. A write waits while that buffer is
   full, as a write to a TCP socket does. A write after the other end closed
   returns no error, and the data is lost.
