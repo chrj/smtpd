@@ -30,6 +30,8 @@ func newPipe() (*pipeConn, *pipeConn) {
 	a := &pipeConn{
 		in:            toA,
 		out:           toB,
+		local:         pipeAddr{},
+		remote:        pipeAddr{},
 		readDeadline:  newPipeDeadline(),
 		writeDeadline: newPipeDeadline(),
 		writing:       make(chan struct{}, 1),
@@ -38,6 +40,8 @@ func newPipe() (*pipeConn, *pipeConn) {
 	b := &pipeConn{
 		in:            toB,
 		out:           toA,
+		local:         pipeAddr{},
+		remote:        pipeAddr{},
 		readDeadline:  newPipeDeadline(),
 		writeDeadline: newPipeDeadline(),
 		writing:       make(chan struct{}, 1),
@@ -54,6 +58,11 @@ func newPipe() (*pipeConn, *pipeConn) {
 type pipeConn struct {
 	in  *pipeBuffer // what this end reads
 	out *pipeBuffer // what the other end reads
+
+	// local and remote are the addresses of the two ends. Both are the
+	// address of the pipe, unless dial set the address of a client.
+	local  net.Addr
+	remote net.Addr
 
 	readDeadline  *pipeDeadline
 	writeDeadline *pipeDeadline
@@ -170,8 +179,8 @@ func (c *pipeConn) Close() error {
 	return nil
 }
 
-func (c *pipeConn) LocalAddr() net.Addr  { return pipeAddr{} }
-func (c *pipeConn) RemoteAddr() net.Addr { return pipeAddr{} }
+func (c *pipeConn) LocalAddr() net.Addr  { return c.local }
+func (c *pipeConn) RemoteAddr() net.Addr { return c.remote }
 
 func (c *pipeConn) SetDeadline(t time.Time) error {
 	if isClosed(c.closed) {

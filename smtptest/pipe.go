@@ -69,7 +69,10 @@ func NewPipeTLSServer(h smtpd.Handler) *Server {
 //
 // A pipe carries no IP address. Peer.Addr is the address of the pipe, and
 // the server trusts the connection to send XCLIENT and a PROXY header, as it
-// trusts a unix socket.
+// trusts a unix socket. Set PeerAddr to give the connections the address of
+// a client, such as a TCP address. The server then treats each connection as
+// a TCP connection from that address. XCLIENT changes a TCP address, so a
+// test of XCLIENT needs PeerAddr.
 //
 // Each direction of a pipe holds 64 KiB, and a write waits while that buffer
 // is full, as a write to a TCP socket does. A write after the other end
@@ -119,8 +122,10 @@ func (l *pipeListener) Addr() net.Addr {
 }
 
 // dial makes a pipe and waits until Accept takes the server end of it. It
-// returns the client end.
-func (l *pipeListener) dial(ctx context.Context) (net.Conn, error) {
+// returns the client end. A peer that is not nil becomes the address of the
+// client on both ends: the remote address of the server end, and the local
+// address of the client end.
+func (l *pipeListener) dial(ctx context.Context, peer net.Addr) (net.Conn, error) {
 	// A select takes a ready case at random, and a waiting Accept makes the
 	// hand-over ready. A closed listener and an ended context must fail the
 	// dial every time, so they are looked at first.
@@ -129,6 +134,10 @@ func (l *pipeListener) dial(ctx context.Context) (net.Conn, error) {
 	}
 
 	client, server := newPipe()
+	if peer != nil {
+		client.local = peer
+		server.remote = peer
+	}
 
 	select {
 	case l.conns <- server:

@@ -68,6 +68,19 @@ type Server struct {
 	// it before a Start method to serve on a listener of your own.
 	Listener net.Listener
 
+	// PeerAddr is the address of the client on each connection of a pipe
+	// server. The server reads it as Peer.Addr, so the hooks that check the
+	// client go by it, such as middleware.IPAddressRateLimit. The trust of
+	// the server in a proxy goes by it too. Nil, the default, gives the
+	// address of the pipe, which carries no IP address.
+	//
+	// Set it before Dial or DialContext. Each connection keeps the address
+	// that the field held when it opened, so a test can change the field
+	// between two connections. A TCP connection gets the address of the
+	// client from the system, so a dial to a TCP server fails while the
+	// field is set.
+	PeerAddr net.Addr
+
 	// TLS is the TLS configuration of the server. Set it before a Start
 	// method to present your own certificate. StartTLS and StartSTARTTLS
 	// add the self-signed certificate for "localhost" only when this
@@ -275,7 +288,11 @@ func (s *Server) DialContext(ctx context.Context, network, addr string) (net.Con
 	}
 
 	if l, ok := s.Listener.(*pipeListener); ok {
-		return l.dial(ctx)
+		return l.dial(ctx, s.PeerAddr)
+	}
+
+	if s.PeerAddr != nil {
+		return nil, errors.New("smtptest: dial: PeerAddr needs a pipe server, because a TCP connection gets the address of the client from the system")
 	}
 
 	var d net.Dialer
