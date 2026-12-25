@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/textproto"
@@ -148,21 +147,48 @@ func TestReverseIP(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		ip := net.ParseIP(tt.ip)
-		var reversedIP string
-		if ip4 := ip.To4(); ip4 != nil {
-			reversedIP = fmt.Sprintf("%d.%d.%d.%d", ip4[3], ip4[2], ip4[1], ip4[0])
-		} else {
-			var sb strings.Builder
-			for _, b := range slices.Backward(ip) {
-				fmt.Fprintf(&sb, "%x.%x.", b&0xf, b>>4)
-			}
-			reversedIP = strings.TrimSuffix(sb.String(), ".")
-		}
-
+		reversedIP := reverseIP(net.ParseIP(tt.ip))
 		if reversedIP != tt.expected {
 			t.Errorf("expected %s, got %s", tt.expected, reversedIP)
 		}
+	}
+}
+
+// TestRBLCheckGivesEveryListing verifies that Check goes through all lists.
+func TestRBLCheckGivesEveryListing(t *testing.T) {
+	t.Parallel()
+
+	resolver := &mockResolver{
+		blockedHosts: map[string]bool{
+			"4.3.2.1.one.example":   true,
+			"4.3.2.1.three.example": true,
+		},
+		txtRecords: map[string][]string{"4.3.2.1.three.example": {"open", "proxy"}},
+	}
+	rbl := RBL([]string{"one.example", "two.example", "three.example"}, WithRBLResolver(resolver))
+
+	tests := []struct {
+		name string
+		addr net.Addr
+		want []RBLListing
+	}{
+		{
+			name: "two listings",
+			addr: &net.TCPAddr{IP: net.ParseIP("1.2.3.4")},
+			want: []RBLListing{{List: "one.example"}, {List: "three.example", Text: "open proxy"}},
+		},
+		{name: "no listing", addr: &net.TCPAddr{IP: net.ParseIP("5.6.7.8")}},
+		{name: "a unix socket", addr: &net.UnixAddr{Name: "/run/smtp"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := rbl.Check(context.Background(), smtpd.Peer{Addr: tt.addr}); !slices.Equal(got, tt.want) {
+				t.Errorf("Check() = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }
 

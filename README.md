@@ -1317,6 +1317,23 @@ srv.Use(middleware.CheckData(myDataCheck))
 This is the pattern used by built-ins like `SPF`, `RBL`, and `Greylist`, which
 expose check methods you can wire to any compatible phase.
 
+Those methods refuse the client. `SPFChecker.Check` and `RBLChecker.Check`
+refuse nothing and give the result, for a server that tags a message or that
+adds the result to a score:
+
+```go
+spfChecker := middleware.SPF()
+
+srv.Use(smtpd.Middleware{
+    Handler: func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+        result := spfChecker.Check(ctx, peer, env.Sender)
+        smtpd.LoggerFromContext(ctx).InfoContext(ctx, "SPF",
+            "result", result.Result, "domain", result.Domain)
+        return ctx, nil
+    },
+})
+```
+
 ### Checking the envelope before the message
 
 `CheckDataPreflight` runs when the client starts to send the message: at

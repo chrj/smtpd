@@ -53,61 +53,106 @@ func RBL(lists []string, opts ...RBLOption) *RBLChecker {
 	return r
 }
 
-// ConnectionCheck is a PeerCheck. It returns a 554 error when the peer's IP
-// is listed.
+// RBLListing is a list that holds the address of a client.
+type RBLListing struct {
+	// List is the name of the list, as RBL got it.
+	List string
+
+	// Text is the TXT record of the listing, which often gives the reason. It
+	// is empty when the list has none.
+	Text string
+}
+
+// Check looks the peer's IP up in every list, and returns the listings in the
+// order of the lists. It refuses nothing. Use it where a listing does not end
+// the session, such as to tag the message or to add a score.
 //
 // Only an answer in 127.0.0.0/8 is a listing, as RFC 5782 says. An answer in
 // 127.255.255.0/24 is a list that refused the query. Such a list counts as
 // clean, and so does one that gave an address outside 127.0.0.0/8, or whose
 // lookup failed. Each of them goes to the log.
-func (r *RBLChecker) ConnectionCheck(ctx context.Context, peer smtpd.Peer) error {
-	logger := smtpd.LoggerFromContext(ctx)
-
+func (r *RBLChecker) Check(ctx context.Context, peer smtpd.Peer) []RBLListing {
 	tcpAddr, ok := peer.Addr.(*net.TCPAddr)
 	if !ok {
 		return nil
 	}
 
-	ip := tcpAddr.IP
-	var reversedIP string
-	if ip4 := ip.To4(); ip4 != nil {
-		reversedIP = fmt.Sprintf("%d.%d.%d.%d", ip4[3], ip4[2], ip4[1], ip4[0])
-	} else {
-		var sb strings.Builder
-		for _, b := range slices.Backward(ip) {
-			fmt.Fprintf(&sb, "%x.%x.", b&0xf, b>>4)
+	var listings []RBLListing
+	for _, list := range r.lists {
+		if listing, ok := r.lookup(ctx, tcpAddr.IP, list); ok {
+			listings = append(listings, listing)
 		}
-		reversedIP = strings.TrimSuffix(sb.String(), ".")
+	}
+	return listings
+}
+
+// ConnectionCheck is a PeerCheck. It returns a 554 error when the peer's IP
+// is listed. It stops at the first listing, and it reads an answer as Check
+// does.
+func (r *RBLChecker) ConnectionCheck(ctx context.Context, peer smtpd.Peer) error {
+	tcpAddr, ok := peer.Addr.(*net.TCPAddr)
+	if !ok {
+		return nil
 	}
 
 	for _, list := range r.lists {
-		query := fmt.Sprintf("%s.%s", reversedIP, list)
-		listed, err := r.listed(ctx, query)
-		if err != nil {
-			logger.WarnContext(ctx, "RBL lookup failed, the list counts as clean",
-				slog.String("ip", ip.String()),
-				slog.String("list", list),
-				slog.String("error", err.Error()),
-			)
-			continue
-		}
-		if !listed {
+		listing, ok := r.lookup(ctx, tcpAddr.IP, list)
+		if !ok {
 			continue
 		}
 
-		msg := fmt.Sprintf("IP %s listed in %s", ip, list)
-		if txt, err := r.resolver.LookupTXT(ctx, query); err == nil && len(txt) > 0 {
-			msg = fmt.Sprintf("%s: %s", msg, strings.Join(txt, " "))
+		msg := fmt.Sprintf("IP %s listed in %s", tcpAddr.IP, listing.List)
+		if listing.Text != "" {
+			msg = fmt.Sprintf("%s: %s", msg, listing.Text)
 		}
-		logger.WarnContext(ctx, "IP listed in RBL",
-			slog.String("ip", ip.String()),
-			slog.String("list", list),
+		smtpd.LoggerFromContext(ctx).WarnContext(ctx, "IP listed in RBL",
+			slog.String("ip", tcpAddr.IP.String()),
+			slog.String("list", listing.List),
 			slog.String("msg", msg),
 		)
 		return smtpd.Error{Code: 554, Enhanced: smtpd.EnhancedCode{5, 7, 1}, Message: msg}
 	}
 
 	return nil
+}
+
+// lookup looks ip up in one list. ok is false for an address that the list
+// does not hold, and for a list that gave no usable answer.
+func (r *RBLChecker) lookup(ctx context.Context, ip net.IP, list string) (listing RBLListing, ok bool) {
+	query := fmt.Sprintf("%s.%s", reverseIP(ip), list)
+
+	listed, err := r.listed(ctx, query)
+	if err != nil {
+		smtpd.LoggerFromContext(ctx).WarnContext(ctx, "RBL lookup failed, the list counts as clean",
+			slog.String("ip", ip.String()),
+			slog.String("list", list),
+			slog.String("error", err.Error()),
+		)
+		return RBLListing{}, false
+	}
+	if !listed {
+		return RBLListing{}, false
+	}
+
+	listing = RBLListing{List: list}
+	if txt, err := r.resolver.LookupTXT(ctx, query); err == nil {
+		listing.Text = strings.Join(txt, " ")
+	}
+	return listing, true
+}
+
+// reverseIP writes ip as RFC 5782 asks for: the octets of IPv4 or the nibbles
+// of IPv6, the last one first.
+func reverseIP(ip net.IP) string {
+	if ip4 := ip.To4(); ip4 != nil {
+		return fmt.Sprintf("%d.%d.%d.%d", ip4[3], ip4[2], ip4[1], ip4[0])
+	}
+
+	var sb strings.Builder
+	for _, b := range slices.Backward(ip) {
+		fmt.Fprintf(&sb, "%x.%x.", b&0xf, b>>4)
+	}
+	return strings.TrimSuffix(sb.String(), ".")
 }
 
 // listed looks query up in its list. A name that does not exist means that
