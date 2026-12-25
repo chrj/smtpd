@@ -1374,19 +1374,11 @@ This is also the v2 replacement for v1's `Envelope.AddReceivedLine`:
 func addReceivedHeader() smtpd.Middleware {
     return smtpd.Middleware{
         Handler: func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
-            body, err := io.ReadAll(env.Data)
-            if err != nil {
-                return ctx, err
-            }
-
-            header := fmt.Sprintf(
-                "Received: from %s by %s; %s\r\n",
-                peer.Addr.String(),
-                peer.ServerName,
-                time.Now().UTC().Format(time.RFC1123Z),
-            )
-
-            env.Data = io.NopCloser(bytes.NewReader(append([]byte(header), body...)))
+            received := smtpd.Received{Peer: peer, SMTPUTF8: env.SMTPUTF8}
+            env.Data = struct {
+                io.Reader
+                io.Closer
+            }{io.MultiReader(strings.NewReader(received.String()), env.Data), env.Data}
             return ctx, nil
         },
     }
@@ -1394,6 +1386,12 @@ func addReceivedHeader() smtpd.Middleware {
 
 srv.Use(addReceivedHeader())
 ```
+
+`smtpd.Received` writes the header field of RFC 5321 section 4.4. It can also
+hold the reverse name of the client, an ID and the recipient. The client
+chooses its HELO name, so `Received` replaces the characters of that name that
+have a meaning in the field. A client can thus not write an address of its own
+into it.
 
 ### Propagating values through context
 

@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SMTPUTF8`, `RET` and `ENVID`. A relay that opens its own transaction in
   `CheckRecipient` can send them on. `ContextWithMailParams` prepares such a
   context for a test, as `ContextWithSender` does.
+- `Received` writes a `Received` header field from the `Peer`: the HELO name,
+  the address, the protocol and the TLS state of the client. The HELO name
+  comes from the client, so `Received` replaces the characters that have a
+  meaning in the field. This takes the place of `Envelope.AddReceivedLine`
+  of v1.
 
 ### Fixed
 
