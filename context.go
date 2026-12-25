@@ -24,6 +24,11 @@ type sessionValues struct {
 	// hasSender set.
 	sender    string
 	hasSender bool
+
+	// mail holds the parameters of MAIL FROM, and hasMail says that the
+	// transaction has them.
+	mail    MailParams
+	hasMail bool
 }
 
 // sessionLogger gives the logger of the session without a phase attribute, so
@@ -107,8 +112,50 @@ func ContextWithSender(ctx context.Context, addr string) context.Context {
 	return withSessionValues(ctx, values)
 }
 
+// MailParams holds the parameters of MAIL FROM that say how to send the message
+// on.
+type MailParams struct {
+	// BodyType is the BODY parameter. It has the meaning of
+	// Envelope.BodyType.
+	BodyType BodyType
+
+	// SMTPUTF8 says that the client sent the SMTPUTF8 parameter. It has the
+	// meaning of Envelope.SMTPUTF8.
+	SMTPUTF8 bool
+
+	// DSNReturn and DSNEnvID are the RET and ENVID parameters. They have the
+	// meaning of DSN.Return and DSN.EnvID.
+	DSNReturn DSNReturn
+	DSNEnvID  string
+}
+
+// MailParamsFromContext returns the parameters of MAIL FROM for the current
+// transaction. ok is true once MAIL FROM has been accepted, false before or
+// after RSET. A MAIL FROM without parameters gives the zero value with
+// ok=true.
+//
+// CheckRecipient does not get the envelope. A relay that opens its own
+// transaction there, to give the client the answer of the next server for
+// each recipient, needs these values for its MAIL FROM.
+func MailParamsFromContext(ctx context.Context) (params MailParams, ok bool) {
+	values := sessionValuesFrom(ctx)
+	return values.mail, values.hasMail
+}
+
+// ContextWithMailParams returns ctx with params installed as the parameters of
+// the current MAIL FROM. The server calls this after a successful CheckSender;
+// it is exported so tests and custom integrations can prepare a context that
+// MailParamsFromContext will read.
+func ContextWithMailParams(ctx context.Context, params MailParams) context.Context {
+	values := sessionValuesFrom(ctx)
+	values.mail, values.hasMail = params, true
+	return withSessionValues(ctx, values)
+}
+
+// contextWithoutSender clears what MAIL FROM put on the context.
 func contextWithoutSender(ctx context.Context) context.Context {
 	values := sessionValuesFrom(ctx)
 	values.sender, values.hasSender = "", false
+	values.mail, values.hasMail = MailParams{}, false
 	return withSessionValues(ctx, values)
 }

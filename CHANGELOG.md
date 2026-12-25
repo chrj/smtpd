@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for. `middleware.RBLChecker.Check` gives every listing of the client, with
   the codes and the text of the list. Both refuse nothing. Use them to tag a
   message, for DMARC, or to write an `Authentication-Results` field.
+- `MailParamsFromContext` gives a hook the parameters of `MAIL FROM`: `BODY`,
+  `SMTPUTF8`, `RET` and `ENVID`. A relay that opens its own transaction in
+  `CheckRecipient` can send them on. `ContextWithMailParams` prepares such a
+  context for a test, as `ContextWithSender` does.
 
 ### Fixed
 

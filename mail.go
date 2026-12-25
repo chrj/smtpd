@@ -21,6 +21,16 @@ type mailParams struct {
 	dsn      *DSN
 }
 
+// forContext gives the parameters in the form that a hook reads.
+func (p mailParams) forContext() MailParams {
+	out := MailParams{BodyType: p.body, SMTPUTF8: p.smtputf8}
+	if p.dsn != nil {
+		out.DSNReturn = p.dsn.Return
+		out.DSNEnvID = p.dsn.EnvID
+	}
+	return out
+}
+
 // parseMailParams reads the parameters of a MAIL FROM command.
 func (s *session) parseMailParams(params map[string]string) (mailParams, error) {
 	var out mailParams
@@ -152,6 +162,7 @@ func (s *session) handleMAIL(ctx context.Context, cmd *command) context.Context 
 	}
 
 	ctx = ContextWithSender(ctx, addr)
+	ctx = ContextWithMailParams(ctx, mail.forContext())
 
 	s.envelope = &Envelope{
 		Sender:   addr,
