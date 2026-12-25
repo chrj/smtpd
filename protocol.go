@@ -164,11 +164,17 @@ func (s *session) extensions() []string {
 	extensions := []string{
 		fmt.Sprintf("SIZE %d", s.server.MaxMessageSize),
 		"8BITMIME",
-		"BINARYMIME",
+	}
+
+	if !s.server.DisableBinaryMIME {
+		extensions = append(extensions, "BINARYMIME")
+	}
+
+	extensions = append(extensions,
 		"CHUNKING",
 		"PIPELINING",
 		"ENHANCEDSTATUSCODES",
-	}
+	)
 
 	if s.server.EnableDSN {
 		extensions = append(extensions, "DSN")

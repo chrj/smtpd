@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/chrj/smtpd/v2"
+	"github.com/chrj/smtpd/v2/smtptest"
 )
 
 // bdat writes one BDAT command with its chunk in a single write, in the way
@@ -67,6 +68,45 @@ func TestChunkingOffered(t *testing.T) {
 	}
 
 	if err := c.Quit(); err != nil {
+		t.Errorf("QUIT failed: %v", err)
+	}
+}
+
+// TestDisableBinaryMIME verifies that the server neither offers nor takes
+// BINARYMIME, and that BDAT still works for the other body types.
+func TestDisableBinaryMIME(t *testing.T) {
+	t.Parallel()
+
+	srv := runserver(t, &smtpd.Server{Logger: testLogger(t), DisableBinaryMIME: true})
+
+	client := srv.Dial()
+	if err := client.Hello("localhost"); err != nil {
+		t.Fatalf("EHLO failed: %v", err)
+	}
+	if ok, _ := client.Extension("BINARYMIME"); ok {
+		t.Error("the server offers BINARYMIME")
+	}
+	for _, keyword := range []string{"CHUNKING", "8BITMIME"} {
+		if ok, _ := client.Extension(keyword); !ok {
+			t.Errorf("the server does not offer %s", keyword)
+		}
+	}
+
+	for _, step := range []struct {
+		command string
+		code    int
+	}{
+		{"MAIL FROM:<sender@example.org> BODY=BINARYMIME", 555},
+		{"MAIL FROM:<sender@example.org> BODY=binarymime", 555},
+		{"MAIL FROM:<sender@example.org> BODY=8BITMIME", 250},
+		{"RCPT TO:<recipient@example.net>", 250},
+		{"BDAT 6 LAST\r\nbody", 250},
+	} {
+		if err := smtptest.Cmd(client.Text, step.code, "%s", step.command); err != nil {
+			t.Errorf("%q: %v", step.command, err)
+		}
+	}
+	if err := client.Quit(); err != nil {
 		t.Errorf("QUIT failed: %v", err)
 	}
 }

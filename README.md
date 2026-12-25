@@ -711,6 +711,11 @@ The server takes a message in chunks with the `BDAT` command of
 [RFC 3030](https://www.rfc-editor.org/rfc/rfc3030). It offers `CHUNKING` and
 `BINARYMIME` in the reply to `EHLO`, and there is nothing to turn on.
 
+A relay must not take a binary message that the next server does not take.
+Set `Server.DisableBinaryMIME` where the handler sends the message on with
+`DATA`, as `net/smtp` does. The server then does not offer `BINARYMIME`, and
+it answers `555` to `BODY=BINARYMIME`. `CHUNKING` stays.
+
 ```
 C: BDAT 24
 S: 250 2.0.0 24 octets received
