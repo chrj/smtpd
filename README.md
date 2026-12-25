@@ -693,6 +693,17 @@ handler that sends the message on with `net/smtp` needs no care for that. The
 writer of `Client.Data` sends each `"\n"` as `<CRLF>`, and it escapes each dot
 at the start of a line.
 
+A handler that needs the octets of the wire form reads the message through
+`smtpd.NewCRLFReader`. A DKIM signature covers that form, for example. The
+reader gives each line break as `<CRLF>`, for a `DATA` message and for a
+`BDAT` message:
+
+```go
+body, err := io.ReadAll(smtpd.NewCRLFReader(env.Data))
+```
+
+An LF that stood alone gets a CR there as well. `Client.Data` does the same.
+
 A client that ends its message with `<LF>.<LF>` gets no reply. The server
 waits for `<CRLF>.<CRLF>` until `Server.DataTimeout`, and then it closes the
 connection.

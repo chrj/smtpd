@@ -42,6 +42,9 @@ type Envelope struct {
 	// remove or reorder its addresses.
 	Recipients []string
 
+	// Data gives the message. The line breaks of a DATA message arrive as LF,
+	// and a BDAT message arrives as the client sent it. NewCRLFReader gives
+	// both with CRLF.
 	Data io.ReadCloser
 
 	// BodyType is the value of the BODY parameter of MAIL FROM. The empty

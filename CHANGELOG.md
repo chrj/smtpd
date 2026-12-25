@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the server then answers `555` to `BODY=BINARYMIME`. Use it for a relay
   whose next server does not take a binary message. The default stays as it
   was.
+- `NewCRLFReader` gives a message with a CRLF at the end of each line.
+  `Envelope.Data` gives the line breaks of a `DATA` message as LF, and those
+  of a `BDAT` message as they came. A handler that checks a DKIM signature or
+  makes a hash can now read one form for both.
 
 ### Fixed
 
