@@ -1,15 +1,19 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
+	"net/textproto"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/chrj/smtpd/v2"
+	"github.com/chrj/smtpd/v2/smtptest"
 )
 
 type mockResolver struct {
@@ -159,5 +163,70 @@ func TestReverseIP(t *testing.T) {
 		if reversedIP != tt.expected {
 			t.Errorf("expected %s, got %s", tt.expected, reversedIP)
 		}
+	}
+}
+
+// answerResolver gives the same answer to every lookup of a host.
+type answerResolver struct {
+	addrs []string
+	err   error
+}
+
+func (r answerResolver) LookupHost(context.Context, string) ([]string, error) {
+	return r.addrs, r.err
+}
+
+func (r answerResolver) LookupTXT(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+// TestRBLReadsTheAnswer verifies that only an answer of RFC 5782 is a
+// listing, and that the log says when a list gave no usable answer.
+func TestRBLReadsTheAnswer(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		resolver   answerResolver
+		wantListed bool
+		wantLog    bool
+	}{
+		{name: "a listing", resolver: answerResolver{addrs: []string{"127.0.0.2"}}, wantListed: true},
+		{name: "two listings", resolver: answerResolver{addrs: []string{"127.0.0.4", "127.0.0.10"}}, wantListed: true},
+		{name: "a refused query", resolver: answerResolver{addrs: []string{"127.255.255.254"}}, wantLog: true},
+		{name: "an address outside 127.0.0.0/8", resolver: answerResolver{addrs: []string{"203.0.113.1"}}},
+		{name: "an IPv6 address", resolver: answerResolver{addrs: []string{"2001:db8::1"}}},
+		{name: "a name that does not exist", resolver: answerResolver{err: &net.DNSError{Err: "no such host", IsNotFound: true}}},
+		{name: "a resolver that fails", resolver: answerResolver{err: &net.DNSError{Err: "server misbehaving", IsTemporary: true}}, wantLog: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var log bytes.Buffer
+			srv := smtptest.NewUnstartedServer(nil)
+			srv.Config.Logger = slog.New(slog.NewTextHandler(&log, nil))
+			srv.Config.Use(CheckConnection(RBL([]string{"bl.example.com"}, WithRBLResolver(tt.resolver)).ConnectionCheck))
+			srv.Start()
+
+			conn, err := srv.DialContext(context.Background(), "tcp", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCode := 220
+			if tt.wantListed {
+				wantCode = 554
+			}
+			if _, _, err := textproto.NewConn(conn).ReadResponse(wantCode); err != nil {
+				t.Errorf("greeting: %v, want %d", err, wantCode)
+			}
+			_ = conn.Close()
+			srv.Close()
+
+			if got := strings.Contains(log.String(), "RBL lookup failed"); got != tt.wantLog {
+				t.Errorf("the log reports a failed lookup: %v, want %v\n%s", got, tt.wantLog, &log)
+			}
+		})
 	}
 }
