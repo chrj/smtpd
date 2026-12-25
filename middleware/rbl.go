@@ -58,7 +58,8 @@ func RBL(lists []string, opts ...RBLOption) *RBLChecker {
 //
 // Only an answer in 127.0.0.0/8 is a listing, as RFC 5782 says. An answer in
 // 127.255.255.0/24 is a list that refused the query. Such a list counts as
-// clean, and so does a list whose lookup failed. Both go to the log.
+// clean, and so does one that gave an address outside 127.0.0.0/8, or whose
+// lookup failed. Each of them goes to the log.
 func (r *RBLChecker) ConnectionCheck(ctx context.Context, peer smtpd.Peer) error {
 	logger := smtpd.LoggerFromContext(ctx)
 
@@ -128,14 +129,19 @@ var (
 	rblListings = netip.MustParsePrefix("127.0.0.0/8")
 
 	// rblRefusals is the range that Spamhaus and other lists answer with when
-	// they refuse a query, such as one through a public resolver. The answer
-	// is the same for every client, so it says nothing about the address.
+	// they refuse a query, such as one through a public resolver, one over the
+	// limit, or one for a name of a list that is not right. The answer is the
+	// same for every client, so it says nothing about the address.
 	rblRefusals = netip.MustParsePrefix("127.255.255.0/24")
 )
 
-// isListing reads the answer of a list. An address outside 127.0.0.0/8 is no
-// answer of a list. It comes from a domain that expired, for example, or from
-// a resolver that answers for names that do not exist.
+// isListing reads the answer of a list. A refusal counts before a listing in
+// the same answer.
+//
+// An answer with no address in 127.0.0.0/8 is an error, because a list gives
+// no address at all for a client that it does not hold. Such an answer comes
+// from a domain that expired, for example, or from a resolver that answers for
+// names that do not exist. The list then finds no client any more.
 func isListing(addrs []string) (bool, error) {
 	listed := false
 	for _, a := range addrs {
@@ -145,11 +151,14 @@ func isListing(addrs []string) (bool, error) {
 		}
 		addr = addr.Unmap()
 		if rblRefusals.Contains(addr) {
-			return false, fmt.Errorf("the list refused the query with %s, use a resolver that the list permits", addr)
+			return false, fmt.Errorf("the list refused the query with %s", addr)
 		}
 		if rblListings.Contains(addr) {
 			listed = true
 		}
+	}
+	if !listed && len(addrs) > 0 {
+		return false, fmt.Errorf("the answer %s has no address in %s", strings.Join(addrs, ", "), rblListings)
 	}
 	return listed, nil
 }
