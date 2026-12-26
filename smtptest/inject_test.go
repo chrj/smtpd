@@ -211,7 +211,6 @@ func TestInjectDelay(t *testing.T) {
 				if len(messages) != 1 {
 					t.Fatalf("messages: got %d, want 1", len(messages))
 				}
-				// The server gives a DATA message with LF line ends.
 				if got := string(messages[0].Data); got != "Subject: test\r\n\r\nbody\r\n" {
 					t.Errorf("the handler after the fault read %q, want the whole message", got)
 				}
