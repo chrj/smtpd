@@ -1390,8 +1390,9 @@ srv.Use(addReceivedHeader())
 `smtpd.Received` writes the header field of RFC 5321 section 4.4. It can also
 hold the reverse name of the client, an ID and the recipient. The client
 chooses its HELO name, so `Received` replaces the characters of that name that
-have a meaning in the field. A client can thus not write an address of its own
-into it.
+have a meaning in the field, and the ones outside printable US-ASCII. A client
+can thus not write an address of its own into it. `Received` also cuts a long
+name, so that no line is longer than RFC 5322 permits.
 
 ### Propagating values through context
 

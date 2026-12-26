@@ -47,6 +47,22 @@ func TestReceived(t *testing.T) {
 			want: "Received: from h (unknown [IPv6:2001:db8::1])\r\n\tby mx.example.net with SMTP;\r\n\tFri, 25 Dec 2026 10:00:00 +0000\r\n",
 		},
 		{
+			name: "an IPv4 address of four octets",
+			received: smtpd.Received{
+				Peer: smtpd.Peer{HeloName: "h", ServerName: "mx.example.net", Protocol: smtpd.SMTP, Addr: &net.TCPAddr{IP: net.IP{192, 0, 2, 7}}},
+				Time: at,
+			},
+			want: "Received: from h (unknown [192.0.2.7])\r\n\tby mx.example.net with SMTP;\r\n\tFri, 25 Dec 2026 10:00:00 +0000\r\n",
+		},
+		{
+			name: "an IPv4 address in the IPv6 form",
+			received: smtpd.Received{
+				Peer: smtpd.Peer{HeloName: "h", ServerName: "mx.example.net", Protocol: smtpd.SMTP, Addr: &net.TCPAddr{IP: net.ParseIP("::ffff:192.0.2.7")}},
+				Time: at,
+			},
+			want: "Received: from h (unknown [192.0.2.7])\r\n\tby mx.example.net with SMTP;\r\n\tFri, 25 Dec 2026 10:00:00 +0000\r\n",
+		},
+		{
 			name: "a unix socket",
 			received: smtpd.Received{
 				Peer: smtpd.Peer{HeloName: "h", ServerName: "mx.example.net", Protocol: smtpd.LMTP, Addr: &net.UnixAddr{Name: "/run/lmtp"}},
@@ -72,6 +88,98 @@ func TestReceived(t *testing.T) {
 				t.Errorf("got\n%s\nwant\n%s", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestReceivedTakesNoTextOfTheClient covers the characters that a client puts
+// into a value. A field outside a message of SMTPUTF8 holds US-ASCII alone.
+func TestReceivedTakesNoTextOfTheClient(t *testing.T) {
+	t.Parallel()
+
+	const rest = "\r\n\tby mx.example.net with ESMTP"
+
+	tests := []struct {
+		name     string
+		received smtpd.Received
+		want     string
+	}{
+		{
+			name:     "octets that are not UTF-8",
+			received: smtpd.Received{Peer: smtpd.Peer{HeloName: "a\xff\xfeb"}},
+			want:     "from a??b (unknown)" + rest,
+		},
+		{
+			name:     "a HELO name of Unicode",
+			received: smtpd.Received{Peer: smtpd.Peer{HeloName: "bücher.example"}, SMTPUTF8: true},
+			want:     "from b?cher.example (unknown)",
+		},
+		{
+			name:     "control characters, spaces and a direction override",
+			received: smtpd.Received{Peer: smtpd.Peer{HeloName: "a\x7f\u0085\u00a0\u2028\u202eb"}},
+			want:     "from a?????b (unknown)" + rest,
+		},
+		{
+			name:     "the reverse name and the ID",
+			received: smtpd.Received{Peer: smtpd.Peer{HeloName: "h"}, ClientName: "ü.example", ID: "1\u20282"},
+			want:     "from h (?.example)" + rest + " id 1?2",
+		},
+		{
+			name:     "a recipient of Unicode without SMTPUTF8",
+			received: smtpd.Received{Peer: smtpd.Peer{HeloName: "h"}, Recipient: "jörg@example.net"},
+			want:     "\r\n\tfor <j?rg@example.net>;",
+		},
+		{
+			name:     "a recipient of Unicode with SMTPUTF8",
+			received: smtpd.Received{Peer: smtpd.Peer{HeloName: "h"}, Recipient: "jörg@bücher.example", SMTPUTF8: true},
+			want:     "\r\n\tfor <jörg@bücher.example>;",
+		},
+		{
+			name:     "a recipient with SMTPUTF8 and characters that do not print",
+			received: smtpd.Received{Peer: smtpd.Peer{HeloName: "h"}, Recipient: "a>\xff\u0085\u00a0\u2028\u202eb@example.net", SMTPUTF8: true},
+			want:     "\r\n\tfor <a??????b@example.net>;",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tt.received.Peer.ServerName = "mx.example.net"
+			tt.received.Peer.Protocol = smtpd.ESMTP
+			if got := tt.received.String(); !strings.Contains(got, tt.want) {
+				t.Errorf("got %q, want it to contain %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestReceivedKeepsItsLinesShort verifies that no value of a client makes a
+// line longer than the 998 octets of RFC 5322 section 2.1.1.
+func TestReceivedKeepsItsLinesShort(t *testing.T) {
+	t.Parallel()
+
+	long := strings.Repeat("a", 60000)
+	got := smtpd.Received{
+		Peer: smtpd.Peer{
+			HeloName: long, ServerName: long, Protocol: smtpd.ESMTP,
+			Addr: &net.TCPAddr{IP: net.ParseIP("2001:db8:1111:2222:3333:4444:5555:6666")},
+		},
+		ClientName: long,
+		ID:         long,
+		Recipient:  long + "@example.net",
+	}.String()
+
+	for line := range strings.SplitSeq(got, "\r\n") {
+		if len(line) > 998 {
+			t.Errorf("a line of %d octets that begins with %q, want 998 at most", len(line), line[:40])
+		}
+	}
+	if want := "from " + strings.Repeat("a", 255) + " ("; !strings.Contains(got, want) {
+		t.Error("the field does not hold the first 255 octets of the HELO name")
+	}
+	// A part of an address is the address of someone else.
+	if strings.Contains(got, "for <") {
+		t.Error("the field holds a recipient that is too long for an address")
 	}
 }
 
@@ -118,7 +226,12 @@ func TestReceivedOnAMessage(t *testing.T) {
 	t.Parallel()
 
 	rec := &smtptest.Recorder{}
-	srv := runserver(t, &smtpd.Server{Logger: testLogger(t), Hostname: "mx.example.net", Handler: rec.Handler}, smtpd.Middleware{
+	srv := smtptest.NewUnstartedPipeServer(rec.Handler)
+	t.Cleanup(srv.Close)
+	srv.PeerAddr = &net.TCPAddr{IP: net.ParseIP("192.0.2.7"), Port: 40000}
+	srv.Config.Logger = testLogger(t)
+	srv.Config.Hostname = "mx.example.net"
+	srv.Config.Use(smtpd.Middleware{
 		Handler: func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
 			received := smtpd.Received{Peer: peer, SMTPUTF8: env.SMTPUTF8}
 			env.Data = struct {
@@ -128,6 +241,7 @@ func TestReceivedOnAMessage(t *testing.T) {
 			return ctx, nil
 		},
 	})
+	srv.Start()
 
 	c := srv.Dial()
 	if err := smtptest.Send(c, "sender@example.org", []string{"recipient@example.net"}, "Subject: hello\r\n\r\nbody\r\n"); err != nil {
@@ -142,7 +256,7 @@ func TestReceivedOnAMessage(t *testing.T) {
 		t.Errorf("Subject = %q, want hello", got)
 	}
 	received := msg.Header.Get("Received")
-	if !strings.HasPrefix(received, "from localhost (unknown [127.0.0.1]) by mx.example.net with ESMTP; ") {
+	if !strings.HasPrefix(received, "from localhost (unknown [192.0.2.7]) by mx.example.net with ESMTP; ") {
 		t.Errorf("Received = %q", received)
 	}
 	date := strings.TrimSpace(received[strings.LastIndexByte(received, ';')+1:])

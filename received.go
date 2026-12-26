@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Received holds the values of a Received header field, which each server on
@@ -49,9 +50,16 @@ type Received struct {
 //		for <user@example.net>;
 //		Fri, 25 Dec 2026 10:00:00 +0000
 //
-// The client chooses its HELO name. String therefore replaces each character
-// that has a meaning in the field with a question mark, in every value. The
-// address of the connection is the only one that stands in brackets, also when
+// The client chooses its HELO name. In every value, String therefore writes a
+// question mark for each character that has a meaning in the field, and for
+// each one outside printable US-ASCII. With SMTPUTF8, Recipient keeps the
+// printable characters of Unicode.
+//
+// No line is longer than RFC 5322 permits. String cuts each value after 255
+// octets, which is the longest domain. It leaves out a Recipient that is too
+// long for an address.
+//
+// The address of the connection is the only one that stands in brackets, also when
 // the HELO name is an address literal. A filter that reads the address of the
 // client from the field thus never reads one that the client wrote.
 func (r Received) String() string {
@@ -69,8 +77,8 @@ func (r Received) String() string {
 		version := strings.ReplaceAll(tls.VersionName(r.Peer.TLS.Version), " ", "")
 		fmt.Fprintf(&b, "\r\n\t(version=%s cipher=%s)", version, tls.CipherSuiteName(r.Peer.TLS.CipherSuite))
 	}
-	if r.Recipient != "" {
-		fmt.Fprintf(&b, "\r\n\tfor <%s>", receivedToken(r.Recipient))
+	if r.Recipient != "" && len(r.Recipient) <= maxReceivedRecipient {
+		fmt.Fprintf(&b, "\r\n\tfor <%s>", receivedText(r.Recipient, r.SMTPUTF8))
 	}
 
 	at := r.Time
@@ -130,13 +138,36 @@ func addressLiteral(addr net.Addr) string {
 	return ip.String()
 }
 
-// receivedToken makes s safe to write inside a Received field.
+const (
+	// maxReceivedToken is the length of the longest domain, from RFC 5321
+	// section 4.5.3.1.2.
+	maxReceivedToken = 255
+
+	// maxReceivedRecipient is the length of the longest address: a local part
+	// of 64 octets, an "@" and a domain.
+	maxReceivedRecipient = 64 + 1 + maxReceivedToken
+)
+
+// receivedToken gives s in the form of one word of a Received field.
 func receivedToken(s string) string {
 	if s == "" {
 		return "unknown"
 	}
+	s = receivedText(s, false)
+	return s[:min(len(s), maxReceivedToken)]
+}
+
+// receivedText replaces each character of s that is not safe inside a Received
+// field, and each octet that is not UTF-8. The text is US-ASCII unless utf8 is
+// set.
+func receivedText(s string, utf8 bool) string {
 	return strings.Map(func(c rune) rune {
-		if c <= ' ' || c == 0x7f || strings.ContainsRune(`()<>[]"\;,`, c) {
+		switch {
+		case strings.ContainsRune(`()<>[]"\;,`, c), c == ' ', c == unicode.ReplacementChar:
+			return '?'
+		case c > unicode.MaxASCII && !utf8:
+			return '?'
+		case !unicode.IsPrint(c):
 			return '?'
 		}
 		return c
