@@ -23,12 +23,12 @@ func TestMailParamsFromContext(t *testing.T) {
 		{
 			name: "BODY and SMTPUTF8",
 			mail: "MAIL FROM:<sender@example.org> BODY=8BITMIME SMTPUTF8",
-			want: smtpd.MailParams{BodyType: "8BITMIME", SMTPUTF8: true},
+			want: smtpd.MailParams{BodyType: smtpd.Body8BitMIME, SMTPUTF8: true},
 		},
 		{
 			name: "RET and ENVID",
 			mail: "MAIL FROM:<sender@example.org> RET=HDRS ENVID=QQ+2B1",
-			want: smtpd.MailParams{DSNReturn: "HDRS", DSNEnvID: "QQ+1"},
+			want: smtpd.MailParams{DSNReturn: smtpd.DSNReturnHeaders, DSNEnvID: "QQ+1"},
 		},
 	}
 
