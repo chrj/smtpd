@@ -13,8 +13,11 @@ import (
 // Received holds the values of a Received header field, which each server on
 // the way of a message puts at the top. RFC 5321 section 4.4 gives its form.
 //
-// A handler writes String in front of Envelope.Data. Peer is the only field
-// that must be set.
+// Envelope.Prepend puts it in front of a message:
+//
+//	env.Prepend(smtpd.Received{Peer: peer, SMTPUTF8: env.SMTPUTF8}.String())
+//
+// Peer is the only field that must be set.
 type Received struct {
 	// Peer is the client. The field holds its HELO name, its address, its
 	// protocol and its TLS state, and ServerName as the name of this server.

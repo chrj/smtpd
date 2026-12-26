@@ -3,7 +3,6 @@ package smtpd_test
 import (
 	"context"
 	"crypto/tls"
-	"io"
 	"net"
 	"net/mail"
 	"strings"
@@ -233,8 +232,7 @@ func TestReceivedOnAMessage(t *testing.T) {
 	srv.Config.Hostname = "mx.example.net"
 	srv.Config.Use(smtpd.Middleware{
 		Handler: func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
-			received := smtpd.Received{Peer: peer, SMTPUTF8: env.SMTPUTF8}
-			env.Data = io.NopCloser(io.MultiReader(strings.NewReader(received.String()), env.Data))
+			env.Prepend(smtpd.Received{Peer: peer, SMTPUTF8: env.SMTPUTF8}.String())
 			return ctx, nil
 		},
 	})

@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comes from the client, so `Received` replaces the characters that have a
   meaning in the field or are not printable US-ASCII, and it cuts a long name.
   This takes the place of `Envelope.AddReceivedLine` of v1.
+- `Envelope.Prepend` puts text in front of the message, such as a `Received`
+  field or another header field.
 
 ### Fixed
 
