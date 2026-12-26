@@ -234,10 +234,7 @@ func TestReceivedOnAMessage(t *testing.T) {
 	srv.Config.Use(smtpd.Middleware{
 		Handler: func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
 			received := smtpd.Received{Peer: peer, SMTPUTF8: env.SMTPUTF8}
-			env.Data = struct {
-				io.Reader
-				io.Closer
-			}{io.MultiReader(strings.NewReader(received.String()), env.Data), env.Data}
+			env.Data = io.NopCloser(io.MultiReader(strings.NewReader(received.String()), env.Data))
 			return ctx, nil
 		},
 	})
