@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/textproto"
-	"slices"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -148,21 +148,49 @@ func TestReverseIP(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		ip := net.ParseIP(tt.ip)
-		var reversedIP string
-		if ip4 := ip.To4(); ip4 != nil {
-			reversedIP = fmt.Sprintf("%d.%d.%d.%d", ip4[3], ip4[2], ip4[1], ip4[0])
-		} else {
-			var sb strings.Builder
-			for _, b := range slices.Backward(ip) {
-				fmt.Fprintf(&sb, "%x.%x.", b&0xf, b>>4)
-			}
-			reversedIP = strings.TrimSuffix(sb.String(), ".")
-		}
-
+		reversedIP := reverseIP(net.ParseIP(tt.ip))
 		if reversedIP != tt.expected {
 			t.Errorf("expected %s, got %s", tt.expected, reversedIP)
 		}
+	}
+}
+
+// TestRBLCheckGivesEveryListing verifies that Check goes through all lists.
+func TestRBLCheckGivesEveryListing(t *testing.T) {
+	t.Parallel()
+
+	resolver := answerResolver{
+		"4.3.2.1.one.example": {addrs: []string{"127.0.0.2"}, txt: []string{"open", "proxy"}},
+		// An address outside 127.0.0.0/8 is no code of the list.
+		"4.3.2.1.three.example": {addrs: []string{"127.0.0.4", "203.0.113.1", "::ffff:127.0.0.10"}},
+	}
+	rbl := RBL([]string{"one.example", "two.example", "three.example"}, WithRBLResolver(resolver))
+
+	tests := []struct {
+		name string
+		addr net.Addr
+		want []RBLListing
+	}{
+		{
+			name: "two listings",
+			addr: &net.TCPAddr{IP: net.ParseIP("1.2.3.4")},
+			want: []RBLListing{
+				{List: "one.example", Codes: []netip.Addr{netip.MustParseAddr("127.0.0.2")}, Text: "open proxy"},
+				{List: "three.example", Codes: []netip.Addr{netip.MustParseAddr("127.0.0.4"), netip.MustParseAddr("127.0.0.10")}},
+			},
+		},
+		{name: "no listing", addr: &net.TCPAddr{IP: net.ParseIP("5.6.7.8")}},
+		{name: "a unix socket", addr: &net.UnixAddr{Name: "/run/smtp"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := rbl.Check(context.Background(), smtpd.Peer{Addr: tt.addr}); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Check() = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -172,6 +200,7 @@ type answerResolver map[string]rblAnswer
 
 type rblAnswer struct {
 	addrs []string
+	txt   []string
 	err   error
 }
 
@@ -182,8 +211,8 @@ func (r answerResolver) LookupHost(_ context.Context, host string) ([]string, er
 	return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 }
 
-func (r answerResolver) LookupTXT(context.Context, string) ([]string, error) {
-	return nil, nil
+func (r answerResolver) LookupTXT(_ context.Context, name string) ([]string, error) {
+	return r[name].txt, nil
 }
 
 // TestRBLReadsTheAnswer verifies that only an answer of RFC 5782 is a

@@ -48,52 +48,76 @@ func SPF(opts ...SPFOption) *SPFChecker {
 // HeloCheck is a PeerCheck. It checks SPF using peer.HeloName as the identity
 // and no sender - useful for early rejection at HELO/EHLO.
 func (s *SPFChecker) HeloCheck(ctx context.Context, peer smtpd.Peer) error {
-	return s.check(ctx, peer, peer.HeloName, "")
+	return s.check(ctx, peer, "")
 }
 
 // SenderCheck is an AddrCheck. It checks SPF using peer.HeloName and the
 // sender from MAIL FROM.
 func (s *SPFChecker) SenderCheck(ctx context.Context, peer smtpd.Peer, addr string) error {
-	return s.check(ctx, peer, peer.HeloName, addr)
+	return s.check(ctx, peer, addr)
 }
 
 // DataCheck is a DataCheck. It checks SPF using peer.HeloName and env.Sender
 // after DATA - useful when MAIL FROM rejection isn't acceptable but you still
 // want to drop the message before delivery.
 func (s *SPFChecker) DataCheck(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) error {
-	return s.check(ctx, peer, peer.HeloName, env.Sender)
+	return s.check(ctx, peer, env.Sender)
 }
 
-func (s *SPFChecker) check(ctx context.Context, peer smtpd.Peer, helo, sender string) error {
+// SPFResult is the result of an SPF check.
+type SPFResult struct {
+	// Result is one of the results of RFC 7208, such as spf.Pass.
+	Result spf.Result
+
+	// Domain is the domain that the result is for, in the A-label form. It is
+	// the domain of the sender, or the HELO name for a sender without one,
+	// such as the null sender. A domain without an A-label form stands there
+	// as it came.
+	Domain string
+}
+
+// Check does the SPF check and refuses nothing. The sender is the address of
+// MAIL FROM, and a sender without a domain checks peer.HeloName. Use it where
+// the result does not end the transaction, such as for DMARC, to tag the
+// message, or to write an Authentication-Results field.
+//
+// A peer without an IP address, such as one on a unix socket, gives spf.None.
+func (s *SPFChecker) Check(ctx context.Context, peer smtpd.Peer, sender string) SPFResult {
 	logger := smtpd.LoggerFromContext(ctx)
+
+	helo, heloErr := asciiDomain(peer.HeloName)
+	if heloErr != nil {
+		helo = peer.HeloName
+	}
+	checkSender, senderErr := spfSender(sender)
+	if senderErr != nil {
+		checkSender = sender
+	}
+	domain := spfDomain(helo, checkSender)
 
 	tcpAddr, ok := peer.Addr.(*net.TCPAddr)
 	if !ok {
-		return nil
+		return SPFResult{Result: spf.None, Domain: domain}
 	}
-	ip := tcpAddr.IP
 
 	// RFC 7208 section 4.3 gives none for a domain that is not well formed,
 	// and a domain without an A-label form is one.
-	checkSender, err := spfSender(sender)
-	if err != nil {
+	if senderErr != nil {
 		logger.InfoContext(ctx, "SPF check gave none, because the domain of the sender has no A-label form",
-			slog.String("sender", sender), slog.String("error", err.Error()))
-		return nil
+			slog.String("sender", sender), slog.String("error", senderErr.Error()))
+		return SPFResult{Result: spf.None, Domain: domain}
 	}
 
 	// The library reads the HELO name for the %{h} macro, and as the domain
-	// to check when the sender is empty. A name without an A-label form goes
+	// to check when the sender has none. A name without an A-label form goes
 	// to the library as it came, and the DNS holds no name of that form.
 	//
 	// Such a name does not end the check as a sender does. The check of a
 	// sender reads the HELO name too, and a client would otherwise send a
 	// name of that kind to get past the policy of its sender.
-	if ascii, err := asciiDomain(helo); err != nil {
+	if heloErr != nil {
 		logger.DebugContext(ctx, "the HELO name has no A-label form, and the SPF check reads it as it came",
-			slog.String("helo", helo), slog.String("error", err.Error()))
-	} else {
-		helo = ascii
+			slog.String("helo", helo), slog.String("error", heloErr.Error()))
 	}
 
 	opts := []spf.Option{spf.WithContext(ctx)}
@@ -101,12 +125,16 @@ func (s *SPFChecker) check(ctx context.Context, peer smtpd.Peer, helo, sender st
 		opts = append(opts, spf.WithResolver(s.resolver))
 	}
 
-	result, _ := spf.CheckHostWithSender(ip, helo, checkSender, opts...)
+	// The error says which part of the policy matched, also for a pass.
+	result, _ := spf.CheckHostWithSender(tcpAddr.IP, helo, checkSender, opts...)
+	return SPFResult{Result: result, Domain: domain}
+}
 
-	switch result {
+func (s *SPFChecker) check(ctx context.Context, peer smtpd.Peer, sender string) error {
+	switch s.Check(ctx, peer, sender).Result {
 	case spf.Fail:
-		logger.WarnContext(ctx, "SPF check failed",
-			slog.String("sender", sender), slog.String("helo", helo))
+		smtpd.LoggerFromContext(ctx).WarnContext(ctx, "SPF check failed",
+			slog.String("sender", sender), slog.String("helo", peer.HeloName))
 		return smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 7, 23}, Message: "SPF check failed"}
 	case spf.TempError:
 		return smtpd.Error{Code: 451, Enhanced: smtpd.EnhancedCode{4, 7, 24}, Message: "SPF check temporary error"}
@@ -114,6 +142,15 @@ func (s *SPFChecker) check(ctx context.Context, peer smtpd.Peer, helo, sender st
 		return smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 7, 24}, Message: "SPF check permanent error"}
 	}
 	return nil
+}
+
+// spfDomain gives the domain that the SPF library checks. The library takes the
+// HELO name for a sender without an "@" and for one with nothing after it.
+func spfDomain(helo, sender string) string {
+	if at := strings.LastIndexByte(sender, '@'); at >= 0 && at+1 < len(sender) {
+		return sender[at+1:]
+	}
+	return helo
 }
 
 // spfSender gives the sender in the form that the SPF library reads.
