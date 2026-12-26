@@ -687,26 +687,15 @@ commands. A client behind a relay then writes a transaction of its own into
 the session of that relay. The relay never saw the sender of that
 transaction. This is known as SMTP smuggling.
 
-`Envelope.Data` gives each `<CRLF>` as `"\n"`. A CR or an LF that stood alone
-arrives as it came, so a bare LF and a line break read the same there. A
-handler that sends the message on with `net/smtp` needs no care for that. The
-writer of `Client.Data` sends each `"\n"` as `<CRLF>`, and it escapes each dot
-at the start of a line.
+`Envelope.Data` gives the message as the client sent it, with `<CRLF>` at the
+end of each line. The server takes off only the dot that ends the message and
+the dots that are escapes. A `BDAT` message arrives in the same form, so a
+handler can check a DKIM signature or make a hash of either one.
 
-A handler that needs the octets of the wire form reads the message through
-`smtpd.NewCRLFReader`. A DKIM signature covers that form, for example. The
-reader gives each line break as `<CRLF>`, for a `DATA` message and for a
-`BDAT` message:
-
-```go
-body, err := io.ReadAll(smtpd.NewCRLFReader(env.Data))
-```
-
-An LF that stood alone gets a CR there as well. `Client.Data` does the same. A
-CR that stood alone right before a `<CRLF>` is lost for a `DATA` message.
-
-Do not use the reader for a message of `BodyBinaryMIME`. Such a message has no
-lines, so an added CR breaks it.
+A handler that needs the message with `"\n"` alone converts it. The parser of
+`net/mail` takes both forms. A handler that sends the message on with
+`net/smtp` converts nothing. The writer of `Client.Data` sends a `<CRLF>` as it
+is, and it escapes each dot at the start of a line.
 
 A client that ends its message with `<LF>.<LF>` gets no reply. The server
 waits for `<CRLF>.<CRLF>` until `Server.DataTimeout`, and then it closes the

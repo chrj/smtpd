@@ -128,7 +128,7 @@ func TestRecorderAsMiddleware(t *testing.T) {
 
 	deliver(t, srv.Dial())
 
-	want := "Subject: test\n\nThis is the email body\n"
+	want := "Subject: test\r\n\r\nThis is the email body\r\n"
 	if got := <-delivered; got != want {
 		t.Errorf("body at the delivery handler: got %q, want %q", got, want)
 	}

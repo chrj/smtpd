@@ -243,8 +243,8 @@ func drainLimit(max int64) int64 {
 	return 2 * max
 }
 
-// dotState says what a dotReader took off the stream since the last line
-// break.
+// dotState says where in a line a dotReader stands, and which octets it took
+// off the stream and did not give to the caller yet.
 type dotState int
 
 const (
@@ -257,10 +257,11 @@ const (
 	// dotLeadingCR: a dot and a CR, as the first two octets of a line.
 	dotLeadingCR
 
-	// dotCR: a CR. The octet after it says whether a line break stands here.
+	// dotCR: nothing. The last octet was a CR, and the octet after it says
+	// whether a line break stands here.
 	dotCR
 
-	// dotInLine: an octet of a line that is not one of the above.
+	// dotInLine: nothing. The next octet is one inside a line.
 	dotInLine
 
 	// dotEnd: the line that ends the message.
@@ -283,8 +284,7 @@ const (
 // the session of that relay. textproto.Reader.DotReader does that: it takes a
 // bare LF as a line break, so it cannot stand here.
 //
-// Read gives each <CRLF> as "\n". A CR or an LF that stands alone arrives as
-// it came.
+// Read gives every other octet as it came, also the <CRLF> of each line.
 type dotReader struct {
 	r     *bufio.Reader
 	state dotState
@@ -304,23 +304,13 @@ func (d *dotReader) Read(p []byte) (int, error) {
 			return n, err
 		}
 
-		// bareCR says that the CR that the state holds stands alone, because
-		// c is not the LF of a line break. The CR then goes to the caller, and
-		// c goes back to the stream. The next turn reads c as an octet of the
-		// line.
-		bareCR := false
-
 		switch d.state {
 		case dotLineStart:
 			if c == '.' {
 				d.state = dotLeading
 				continue
 			}
-			if c == '\r' {
-				d.state = dotCR
-				continue
-			}
-			d.state = dotInLine
+			d.state = afterOctet(c)
 
 		case dotLeading:
 			if c == '\r' {
@@ -328,36 +318,31 @@ func (d *dotReader) Read(p []byte) (int, error) {
 				continue
 			}
 			// The line goes on after the dot, so the dot was the escape.
-			d.state = dotInLine
+			d.state = afterOctet(c)
 
 		case dotLeadingCR:
 			if c == '\n' {
 				d.state = dotEnd
 				continue
 			}
-			// The line goes on after the dot, so the dot was the escape.
-			bareCR = true
+			// The line goes on after the dot, so the dot was the escape. The
+			// CR goes to the caller, and c goes back to the stream. The next
+			// turn reads c as the octet after that CR.
+			if err := d.r.UnreadByte(); err != nil {
+				return n, fmt.Errorf("smtpd: put an octet of the message back on the stream: %w", err)
+			}
+			c = '\r'
+			d.state = dotCR
 
 		case dotCR:
 			if c == '\n' {
 				d.state = dotLineStart
 			} else {
-				bareCR = true
+				d.state = afterOctet(c)
 			}
 
 		case dotInLine:
-			if c == '\r' {
-				d.state = dotCR
-				continue
-			}
-		}
-
-		if bareCR {
-			if err := d.r.UnreadByte(); err != nil {
-				return n, fmt.Errorf("smtpd: put an octet of the message back on the stream: %w", err)
-			}
-			c = '\r'
-			d.state = dotInLine
+			d.state = afterOctet(c)
 		}
 
 		p[n] = c
@@ -368,4 +353,13 @@ func (d *dotReader) Read(p []byte) (int, error) {
 		return n, io.EOF
 	}
 	return n, nil
+}
+
+// afterOctet gives the state after c, an octet that goes to the caller and
+// that does not end a line.
+func afterOctet(c byte) dotState {
+	if c == '\r' {
+		return dotCR
+	}
+	return dotInLine
 }

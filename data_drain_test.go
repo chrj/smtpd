@@ -500,9 +500,9 @@ func TestDataReaderReadGivesNoNegativeCount(t *testing.T) {
 func TestDataReaderCloseAtTheEndOfTheDrain(t *testing.T) {
 	t.Parallel()
 
-	// The body is 21 octets and a line break, which the reader gives as one
-	// octet: 22, twice the limit.
-	r := bufio.NewReader(strings.NewReader(strings.Repeat("x", 21) + "\r\n.\r\nQUIT\r\n"))
+	// The body is 20 octets and a line break of two octets: 22, twice the
+	// limit.
+	r := bufio.NewReader(strings.NewReader(strings.Repeat("x", 20) + "\r\n.\r\nQUIT\r\n"))
 	d := &dataReader{r: &dotReader{r: r}, max: 11}
 
 	if err := d.Close(); err != nil {

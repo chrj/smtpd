@@ -322,8 +322,8 @@ func TestHandleDATASuccess(t *testing.T) {
 	if len(codes) != 2 || codes[0] != 354 || codes[1] != 250 {
 		t.Fatalf("codes = %v, want [354 250]", codes)
 	}
-	if string(handler.got) != "hello world\n" {
-		t.Fatalf("handler body = %q, want %q", handler.got, "hello world\n")
+	if string(handler.got) != "hello world\r\n" {
+		t.Fatalf("handler body = %q, want %q", handler.got, "hello world\r\n")
 	}
 }
 
@@ -388,7 +388,7 @@ func readDot(t *testing.T, stream []byte, size int) (body, rest []byte, err erro
 }
 
 // TestDotReader holds the framing of a DATA message: where the message ends,
-// which dots go, and which octets stand for a line break.
+// which dots go, and that every other octet stays.
 func TestDotReader(t *testing.T) {
 	t.Parallel()
 
@@ -403,7 +403,7 @@ func TestDotReader(t *testing.T) {
 		{
 			name:     "one line",
 			stream:   "hello\r\n.\r\n",
-			wantBody: "hello\n",
+			wantBody: "hello\r\n",
 		},
 		{
 			name:   "no line at all",
@@ -412,74 +412,74 @@ func TestDotReader(t *testing.T) {
 		{
 			name:     "the octets after the end stay on the stream",
 			stream:   "a\r\n.\r\nQUIT\r\n",
-			wantBody: "a\n",
+			wantBody: "a\r\n",
 			wantRest: "QUIT\r\n",
 		},
 		{
 			name:     "a line that begins with a dot loses it",
 			stream:   "..a\r\n.\r\n",
-			wantBody: ".a\n",
+			wantBody: ".a\r\n",
 		},
 		{
 			name:     "a line of two dots gives one",
 			stream:   "..\r\n.\r\n",
-			wantBody: ".\n",
+			wantBody: ".\r\n",
 		},
 		{
 			name:     "a dot inside a line stays",
 			stream:   "a.b\r\n.\r\n",
-			wantBody: "a.b\n",
+			wantBody: "a.b\r\n",
 		},
 		{
 			name:     "LF dot LF does not end the message",
 			stream:   "a\n.\nb\r\n.\r\n",
-			wantBody: "a\n.\nb\n",
+			wantBody: "a\n.\nb\r\n",
 		},
 		{
 			name:     "LF dot CRLF does not end the message",
 			stream:   "a\n.\r\nb\r\n.\r\n",
-			wantBody: "a\n.\nb\n",
+			wantBody: "a\n.\r\nb\r\n",
 		},
 		{
 			name:     "CRLF dot LF does not end the message, and the dot is an escape",
 			stream:   "a\r\n.\nb\r\n.\r\n",
-			wantBody: "a\n\nb\n",
+			wantBody: "a\r\n\nb\r\n",
 		},
 		{
 			name:     "CR dot CR does not end the message",
 			stream:   "a\r.\rb\r\n.\r\n",
-			wantBody: "a\r.\rb\n",
+			wantBody: "a\r.\rb\r\n",
 		},
 		{
 			name:     "CRLF dot CR does not end the message, and the dot is an escape",
 			stream:   "a\r\n.\rb\r\n.\r\n",
-			wantBody: "a\n\rb\n",
+			wantBody: "a\r\n\rb\r\n",
 		},
 		{
 			name:     "no line begins after a bare LF, so two dots stay",
 			stream:   "a\n..b\r\n.\r\n",
-			wantBody: "a\n..b\n",
+			wantBody: "a\n..b\r\n",
 		},
 		{
 			name:     "a CR before a line break stands alone",
 			stream:   "a\r\r\n.\r\n",
-			wantBody: "a\r\n",
+			wantBody: "a\r\r\n",
 		},
 		{
 			name:     "a CR after a dot at the start of a line stands alone",
 			stream:   ".\r\r\n.\r\n",
-			wantBody: "\r\n",
+			wantBody: "\r\r\n",
 		},
 		{
 			name:     "a stream that stops after a line",
 			stream:   "a\r\n",
-			wantBody: "a\n",
+			wantBody: "a\r\n",
 			wantErr:  io.ErrUnexpectedEOF,
 		},
 		{
 			name:     "a stream that stops inside the end of the message",
 			stream:   "a\r\n.\r",
-			wantBody: "a\n",
+			wantBody: "a\r\n",
 			wantErr:  io.ErrUnexpectedEOF,
 		},
 		{
@@ -515,7 +515,7 @@ func TestDotReader(t *testing.T) {
 
 // decodeLines takes the framing off the lines of a DATA message in the plain
 // way. It cuts them at each <CRLF>, takes one dot off the start of a line,
-// and puts "\n" after the line. FuzzDotReader compares the reader with it.
+// and keeps the rest. FuzzDotReader compares the reader with it.
 func decodeLines(lines []byte) []byte {
 	if len(lines) == 0 {
 		return nil
@@ -525,7 +525,7 @@ func decodeLines(lines []byte) []byte {
 	for line := range bytes.SplitSeq(bytes.TrimSuffix(lines, []byte("\r\n")), []byte("\r\n")) {
 		line = bytes.TrimPrefix(line, []byte("."))
 		out = append(out, line...)
-		out = append(out, '\n')
+		out = append(out, "\r\n"...)
 	}
 	return out
 }

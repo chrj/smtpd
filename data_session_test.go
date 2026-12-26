@@ -31,7 +31,7 @@ func TestDATAEndsAtCRLFDotCRLFAlone(t *testing.T) {
 	// as the handler reads it when it is text of the body.
 	const (
 		transaction     = "MAIL FROM:<smuggled@example.org>\r\nRCPT TO:<recipient@example.net>\r\nDATA\r\nsecond"
-		transactionText = "MAIL FROM:<smuggled@example.org>\nRCPT TO:<recipient@example.net>\nDATA\nsecond\n"
+		transactionText = transaction + "\r\n"
 	)
 
 	tests := []struct {
@@ -47,29 +47,29 @@ func TestDATAEndsAtCRLFDotCRLFAlone(t *testing.T) {
 		{
 			name:     "LF dot LF",
 			sequence: "\n.\n",
-			want:     "Subject: outer\n\nfirst\n.\n" + transactionText,
+			want:     "Subject: outer\r\n\r\nfirst\n.\n" + transactionText,
 		},
 		{
 			name:     "LF dot CRLF",
 			sequence: "\n.\r\n",
-			want:     "Subject: outer\n\nfirst\n.\n" + transactionText,
+			want:     "Subject: outer\r\n\r\nfirst\n.\r\n" + transactionText,
 		},
 		{
 			// The dot stands first on a line, so it is the escape of RFC 5321
 			// section 4.5.2, and the server takes it off.
 			name:     "CRLF dot LF",
 			sequence: "\r\n.\n",
-			want:     "Subject: outer\n\nfirst\n\n" + transactionText,
+			want:     "Subject: outer\r\n\r\nfirst\r\n\n" + transactionText,
 		},
 		{
 			name:     "CR dot CR",
 			sequence: "\r.\r",
-			want:     "Subject: outer\n\nfirst\r.\r" + transactionText,
+			want:     "Subject: outer\r\n\r\nfirst\r.\r" + transactionText,
 		},
 		{
 			name:     "CRLF dot CR",
 			sequence: "\r\n.\r",
-			want:     "Subject: outer\n\nfirst\n\r" + transactionText,
+			want:     "Subject: outer\r\n\r\nfirst\r\n\r" + transactionText,
 		},
 	}
 
@@ -193,5 +193,37 @@ func TestDATAOversizeThatTimesOutClosesWithoutAReply(t *testing.T) {
 
 	if line, err := c.br.ReadString('\n'); !errors.Is(err, io.EOF) {
 		t.Errorf("the server wrote %q after the message timed out, want %v: it must close without a reply", line, io.EOF)
+	}
+}
+
+// TestDATAGivesTheOctetsOfTheClient verifies that a handler reads the message
+// as the client sent it, whichever command carried it.
+func TestDATAGivesTheOctetsOfTheClient(t *testing.T) {
+	t.Parallel()
+
+	const want = "Subject: hello\r\n\r\na\r\r\nb\nc\rd\r\n"
+
+	got := make(chan message, 2)
+	srv := runserver(t, &smtpd.Server{Logger: testLogger(t), Handler: captureMessage(got)})
+	c := dialRaw(t, srv.Addr)
+
+	openTransaction(t, c, "MAIL FROM:<sender@example.org>")
+	if reply := c.send("DATA"); !strings.HasPrefix(reply, "354") {
+		t.Fatalf("DATA reply = %q, want 354", reply)
+	}
+	// The message ends with a dot, and send adds the <CRLF> after it.
+	if reply := c.send("%s", want+"."); !strings.HasPrefix(reply, "250") {
+		t.Fatalf("reply to the message = %q, want 250", reply)
+	}
+	if msg := <-got; msg.body != want || msg.readErr != nil {
+		t.Errorf("DATA: got %q, %v, want %q", msg.body, msg.readErr, want)
+	}
+
+	openTransaction(t, c, "MAIL FROM:<sender@example.org>")
+	if reply := bdat(t, c, want, true); !strings.HasPrefix(reply, "250") {
+		t.Fatalf("BDAT reply = %q, want 250", reply)
+	}
+	if msg := <-got; msg.body != want || msg.readErr != nil {
+		t.Errorf("BDAT: got %q, %v, want %q", msg.body, msg.readErr, want)
 	}
 }

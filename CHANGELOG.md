@@ -13,10 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the server then answers `555` to `BODY=BINARYMIME`. Use it for a relay
   whose next server does not take a binary message. The default stays as it
   was.
-- `NewCRLFReader` gives a message with a CRLF at the end of each line.
-  `Envelope.Data` gives the line breaks of a `DATA` message as LF, and those
-  of a `BDAT` message as they came. A handler that checks a DKIM signature or
-  makes a hash can now read one form for both.
 
 ### Fixed
 
@@ -28,6 +24,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `middleware.RBL` writes a list without a usable answer to the log: a refused
   query, an address outside `127.0.0.0/8`, or a failed lookup. Before, a list
   that did not answer left no trace.
+- `Envelope.Data` gives a `DATA` message as the client sent it, with `<CRLF>`
+  at the end of each line. Before, the server gave each `<CRLF>` as `"\n"`. A
+  bare LF then read as a line break, and a check of a DKIM signature had to
+  put the CR back. A `BDAT` message always arrived with its `<CRLF>`.
+  - A handler that cuts the message at `"\n"`, compares it, or writes it to a
+    file now finds a `"\r"` in front of each `"\n"`. Convert the line breaks
+    there if you need `"\n"` alone. `net/mail` and `net/smtp` take both.
+  - `Server.MaxMessageSize` now counts both octets of each `<CRLF>`, as the
+    `SIZE` parameter of RFC 1870 does. A message just under the limit can now
+    be too large.
+  - `Data` of a message in `smtptest.Recorder` changes in the same way.
 
 ## [2.10.0] - 2026-12-20
 

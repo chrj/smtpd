@@ -552,8 +552,8 @@ func TestVerifyKeepsTheTransaction(t *testing.T) {
 	if len(msg.recipients) != 1 || msg.recipients[0] != "one@example.net" {
 		t.Errorf("recipients = %q, want %q", msg.recipients, []string{"one@example.net"})
 	}
-	if msg.body != "body\n" {
-		t.Errorf("body = %q, want %q", msg.body, "body\n")
+	if msg.body != "body\r\n" {
+		t.Errorf("body = %q, want %q", msg.body, "body\r\n")
 	}
 
 	if err := c.Quit(); err != nil {

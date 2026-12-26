@@ -202,7 +202,7 @@ func serveAssert(t *testing.T) smtpd.Handler {
 		if err != nil {
 			t.Fatalf("Read body failed: %v", err)
 		}
-		if string(body) != "This is the email body\n" {
+		if string(body) != "This is the email body\r\n" {
 			t.Fatalf("Wrong message body: %v", string(body))
 		}
 		return ctx, nil
