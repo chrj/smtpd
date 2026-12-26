@@ -99,6 +99,24 @@ func TestEnvelopePrependClosesTheMessage(t *testing.T) {
 	}
 }
 
+// TestEnvelopePrependWithoutAMessage covers an envelope that a test of a hook
+// makes without Data.
+func TestEnvelopePrependWithoutAMessage(t *testing.T) {
+	t.Parallel()
+
+	var env smtpd.Envelope
+	env.Prepend("X-One: 1\r\n")
+	env.Prepend("X-Two: 2\r\n")
+
+	got, err := io.ReadAll(env.Data)
+	if string(got) != "X-Two: 2\r\nX-One: 1\r\n" || err != nil {
+		t.Errorf("the message = %q, %v, want %q", got, err, "X-Two: 2\r\nX-One: 1\r\n")
+	}
+	if err := env.Data.Close(); err != nil {
+		t.Errorf("Close() = %v, want nil", err)
+	}
+}
+
 // TestEnvelopePrependOnASession verifies that both ways of sending a message
 // take the text, and that the text does not count for the largest message.
 func TestEnvelopePrependOnASession(t *testing.T) {

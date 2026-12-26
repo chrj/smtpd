@@ -89,13 +89,20 @@ type Envelope struct {
 // must end with <CRLF>. A later call puts its text in front of the earlier one.
 //
 // Call it from a hook that has the message: CheckData, or the Handler of a
-// middleware. Data is nil in CheckDataPreflight. The text does not count for
-// Server.MaxMessageSize.
+// middleware. In CheckDataPreflight the message is not there yet, and the text
+// does not reach it. The text does not count for Server.MaxMessageSize.
+//
+// On an envelope without Data, the text becomes the whole message.
 //
 // Prepend changes no character of text. A value of the client inside it, such
 // as Peer.HeloName, can hold characters that have a meaning in a header field.
 // Received makes such a value safe for its own field.
 func (e *Envelope) Prepend(text string) {
+	if e.Data == nil {
+		e.Data = io.NopCloser(strings.NewReader(text))
+		return
+	}
+
 	e.Data = prependedData{
 		Reader: io.MultiReader(strings.NewReader(text), e.Data),
 		Closer: e.Data,
