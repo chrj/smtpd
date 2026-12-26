@@ -25,6 +25,7 @@ func TestCRLFReader(t *testing.T) {
 		{name: "lines with CRLF", in: "a\r\nb\r\n", want: "a\r\nb\r\n"},
 		{name: "empty lines", in: "\n\n\r\n\n", want: "\r\n\r\n\r\n\r\n"},
 		{name: "a CR that stands alone", in: "a\rb\n", want: "a\rb\r\n"},
+		{name: "a CR at the end", in: "a\r", want: "a\r"},
 		{name: "two CR before an LF", in: "a\r\r\n", want: "a\r\r\n"},
 		{name: "no line break at the end", in: "a\nb", want: "a\r\nb"},
 	}
@@ -102,5 +103,43 @@ func TestCRLFReaderGivesOneFormForDATAAndBDAT(t *testing.T) {
 	}
 	if err := c.Quit(); err != nil {
 		t.Errorf("QUIT failed: %v", err)
+	}
+}
+
+// TestCRLFReaderOnBareCRBeforeALineBreak covers the octets that differ between
+// the two commands. Envelope.Data gives CR CR LF of a DATA message as CR LF,
+// which reads as a line break.
+func TestCRLFReaderOnBareCRBeforeALineBreak(t *testing.T) {
+	t.Parallel()
+
+	got := make(chan string, 2)
+	srv := runserver(t, &smtpd.Server{
+		Logger: testLogger(t),
+		Handler: func(ctx context.Context, _ smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
+			body, err := io.ReadAll(smtpd.NewCRLFReader(env.Data))
+			got <- string(body)
+			return ctx, err
+		},
+	})
+
+	c := dialRaw(t, srv.Addr)
+
+	openTransaction(t, c, "MAIL FROM:<sender@example.org>")
+	if reply := c.send("DATA"); !strings.HasPrefix(reply, "354") {
+		t.Fatalf("DATA reply = %q, want 354", reply)
+	}
+	if reply := c.send("a\r\r\nb\r\n."); !strings.HasPrefix(reply, "250") {
+		t.Fatalf("reply to the message = %q, want 250", reply)
+	}
+	if body := <-got; body != "a\r\nb\r\n" {
+		t.Errorf("DATA: got %q, want %q", body, "a\r\nb\r\n")
+	}
+
+	openTransaction(t, c, "MAIL FROM:<sender@example.org>")
+	if reply := bdat(t, c, "a\r\r\nb\r\n", true); !strings.HasPrefix(reply, "250") {
+		t.Fatalf("BDAT reply = %q, want 250", reply)
+	}
+	if body := <-got; body != "a\r\r\nb\r\n" {
+		t.Errorf("BDAT: got %q, want %q", body, "a\r\r\nb\r\n")
 	}
 }

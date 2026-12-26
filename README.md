@@ -702,7 +702,11 @@ reader gives each line break as `<CRLF>`, for a `DATA` message and for a
 body, err := io.ReadAll(smtpd.NewCRLFReader(env.Data))
 ```
 
-An LF that stood alone gets a CR there as well. `Client.Data` does the same.
+An LF that stood alone gets a CR there as well. `Client.Data` does the same. A
+CR that stood alone right before a `<CRLF>` is lost for a `DATA` message.
+
+Do not use the reader for a message of `BodyBinaryMIME`. Such a message has no
+lines, so an added CR breaks it.
 
 A client that ends its message with `<LF>.<LF>` gets no reply. The server
 waits for `<CRLF>.<CRLF>` until `Server.DataTimeout`, and then it closes the

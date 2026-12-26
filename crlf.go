@@ -18,8 +18,11 @@ import (
 //
 // A DATA message does not show whether an LF was a line break or stood alone,
 // so an LF that stood alone gets a CR as well. The writer of Client.Data in
-// net/smtp does the same. Do not use the reader for a message of
-// BodyBinaryMIME, which has no lines.
+// net/smtp does the same. For the same reason, a CR that stood alone right
+// before a line break of a DATA message is lost: CR CR LF gives CR LF. RFC
+// 5322 permits neither of the two in a message.
+//
+// Do not use the reader for a message of BodyBinaryMIME, which has no lines.
 //
 // The reader reads ahead, so do not read from r after it.
 func NewCRLFReader(r io.Reader) io.Reader {
