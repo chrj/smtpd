@@ -47,7 +47,11 @@ func (s *session) parseMailParams(params map[string]string) (mailParams, error) 
 				}
 			}
 		case "BODY":
-			switch body := BodyType(strings.ToUpper(value)); body {
+			body := BodyType(strings.ToUpper(value))
+			if body == BodyBinaryMIME && s.server.DisableBinaryMIME {
+				return mailParams{}, errMailParams
+			}
+			switch body {
 			case Body7Bit, Body8BitMIME, BodyBinaryMIME:
 				out.body = body
 			default:

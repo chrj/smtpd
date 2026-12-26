@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Server.DisableBinaryMIME` takes `BINARYMIME` out of the reply to `EHLO`,
+  and the server then answers `555` to `BODY=BINARYMIME`. Use it for a relay
+  whose next server does not take a binary message. The default stays as it
+  was.
+
 ### Fixed
 
 - `middleware.RBL` takes only an answer in `127.0.0.0/8` as a listing, as

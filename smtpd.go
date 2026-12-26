@@ -451,6 +451,16 @@ type Server struct {
 	// the parameter and reads an address as it did before.
 	EnableSMTPUTF8 bool
 
+	// DisableBinaryMIME takes BINARYMIME out of the reply to EHLO, and the
+	// server then answers 555 to BODY=BINARYMIME. CHUNKING stays, so a client
+	// can still send a message with BDAT.
+	//
+	// RFC 3030 permits a relay to pass a binary message on only to a server
+	// that offers the extension as well. Turn it off where the handler sends
+	// the message on with the DATA command, as net/smtp does. The client then
+	// converts the message before it sends it.
+	DisableBinaryMIME bool
+
 	// TLS
 	TLSConfig *tls.Config
 
