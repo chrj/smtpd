@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was.
 - `middleware.SPFChecker.Check` gives the SPF result and the domain that it is
   for. `middleware.RBLChecker.Check` gives every listing of the client, with
-  the codes and the text of the list. Both refuse nothing. Use them to tag a message, for DMARC, or to write an
-  `Authentication-Results` field.
+  the codes and the text of the list. Both refuse nothing. Use them to tag a
+  message, for DMARC, or to write an `Authentication-Results` field.
 
 ### Fixed
 
