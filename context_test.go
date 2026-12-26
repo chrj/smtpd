@@ -230,6 +230,90 @@ func TestSenderFromContext(t *testing.T) {
 	}
 }
 
+// TestContextWithMailParams covers a context that a test prepares by hand, in
+// the way that a test of a hook does.
+func TestContextWithMailParams(t *testing.T) {
+	t.Parallel()
+
+	type hookKey struct{}
+
+	root := context.Background()
+	params := MailParams{BodyType: Body8BitMIME, SMTPUTF8: true, DSNReturn: DSNReturnHeaders, DSNEnvID: "QQ+1"}
+
+	tests := []struct {
+		name       string
+		ctx        context.Context
+		wantParams MailParams
+		wantOK     bool
+		wantSender string
+	}{
+		{
+			name: "a context without parameters",
+			ctx:  root,
+		},
+		{
+			name:       "a sender alone",
+			ctx:        ContextWithSender(root, "sender@example.org"),
+			wantSender: "sender@example.org",
+		},
+		{
+			name:       "parameters",
+			ctx:        ContextWithMailParams(root, params),
+			wantParams: params,
+			wantOK:     true,
+		},
+		{
+			name:   "a MAIL FROM without parameters",
+			ctx:    ContextWithMailParams(root, MailParams{}),
+			wantOK: true,
+		},
+		{
+			name:       "parameters after a sender",
+			ctx:        ContextWithMailParams(ContextWithSender(root, "sender@example.org"), params),
+			wantParams: params,
+			wantOK:     true,
+			wantSender: "sender@example.org",
+		},
+		{
+			name:       "parameters before a sender",
+			ctx:        ContextWithSender(ContextWithMailParams(root, params), "sender@example.org"),
+			wantParams: params,
+			wantOK:     true,
+			wantSender: "sender@example.org",
+		},
+		{
+			name:       "parameters below a value of a hook",
+			ctx:        context.WithValue(ContextWithMailParams(root, params), hookKey{}, "from a hook"),
+			wantParams: params,
+			wantOK:     true,
+		},
+		{
+			name:       "second parameters",
+			ctx:        ContextWithMailParams(ContextWithMailParams(root, params), MailParams{BodyType: Body7Bit}),
+			wantParams: MailParams{BodyType: Body7Bit},
+			wantOK:     true,
+		},
+		{
+			name: "parameters that the session cleared",
+			ctx:  contextWithoutSender(ContextWithMailParams(root, params)),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := MailParamsFromContext(tt.ctx)
+			if got != tt.wantParams || ok != tt.wantOK {
+				t.Errorf("MailParamsFromContext() = (%+v, %v), want (%+v, %v)", got, ok, tt.wantParams, tt.wantOK)
+			}
+			if sender, _ := SenderFromContext(tt.ctx); sender != tt.wantSender {
+				t.Errorf("SenderFromContext() = %q, want %q", sender, tt.wantSender)
+			}
+		})
+	}
+}
+
 // TestSessionContextKeepsTheValueOfAHook verifies that a value which a hook
 // put on the context is still there after the session sets values of its own.
 func TestSessionContextKeepsTheValueOfAHook(t *testing.T) {

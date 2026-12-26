@@ -178,6 +178,9 @@ Each accepted connection gets its own `context.Context`, derived from
 * carries a per-connection `*slog.Logger` retrievable with `LoggerFromContext`
 * carries the current MAIL FROM via `SenderFromContext` (useful inside
   `CheckRecipient`, e.g. for greylisting)
+* carries the parameters of that MAIL FROM via `MailParamsFromContext`: `BODY`,
+  `SMTPUTF8`, and `RET` and `ENVID` of DSN. A relay that opens its own
+  transaction inside `CheckRecipient` needs them for its MAIL FROM
 * is returned from every checker, so middleware can install its own values
   for later stages using `context.WithValue`
 
