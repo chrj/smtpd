@@ -69,6 +69,7 @@ func FuzzSession(f *testing.F) {
 	f.Add("EHLO x\r\nMAIL FROM:<a@example.org> ENVID=a+0D+0A\r\nRCPT TO:<b@example.net> NOTIFY=NEVER,SUCCESS\r\n", uint8(8))
 	f.Add("EHLO x\r\nMAIL FROM:<a@example.org>\r\nRCPT TO:<b@example.net>\r\nBDAT 5\r\nhelloBDAT 0 LAST\r\nQUIT\r\n", uint8(0))
 	f.Add("EHLO x\r\nMAIL FROM:<a@example.org> BODY=BINARYMIME\r\nRCPT TO:<b@example.net>\r\nBDAT 6 LAST\r\n\x00\x01\r\n.\r\nQUIT\r\n", uint8(0))
+	f.Add("EHLO x\r\nMAIL FROM:<a@example.org> BODY=BINARYMIME\r\nMAIL FROM:<a@example.org> BODY=8BITMIME\r\nRCPT TO:<b@example.net>\r\nBDAT 6 LAST\r\nbody\r\nQUIT\r\n", uint8(32))
 	f.Add("EHLO x\r\nBDAT 4\r\nspamNOOP\r\nQUIT\r\n", uint8(0))
 	f.Add("EHLO x\r\nMAIL FROM:<a@example.org>\r\nRCPT TO:<b@example.net>\r\nBDAT 99999999\r\nshort\r\n", uint8(0))
 	f.Add("EHLO x\r\nMAIL FROM:<a@example.org>\r\nRCPT TO:<b@example.net>\r\nBDAT 3\r\nabcRSET\r\nBDAT 1 LAST\r\nz\r\n", uint8(0))
@@ -87,6 +88,7 @@ func FuzzSession(f *testing.F) {
 			AllowInsecureAuth:   options&4 != 0,
 			EnableDSN:           options&8 != 0,
 			EnableSMTPUTF8:      options&16 != 0,
+			DisableBinaryMIME:   options&32 != 0,
 
 			// Small enough that a short script reaches the limit and the
 			// drain that follows it.

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/chrj/smtpd/v2"
-	"github.com/chrj/smtpd/v2/smtptest"
 )
 
 // bdat writes one BDAT command with its chunk in a single write, in the way
@@ -77,7 +76,12 @@ func TestChunkingOffered(t *testing.T) {
 func TestDisableBinaryMIME(t *testing.T) {
 	t.Parallel()
 
-	srv := runserver(t, &smtpd.Server{Logger: testLogger(t), DisableBinaryMIME: true})
+	got := make(chan message, 1)
+	srv := runserver(t, &smtpd.Server{
+		Logger:            testLogger(t),
+		DisableBinaryMIME: true,
+		Handler:           captureMessage(got),
+	})
 
 	client := srv.Dial()
 	if err := client.Hello("localhost"); err != nil {
@@ -92,22 +96,30 @@ func TestDisableBinaryMIME(t *testing.T) {
 		}
 	}
 
-	for _, step := range []struct {
-		command string
-		code    int
-	}{
-		{"MAIL FROM:<sender@example.org> BODY=BINARYMIME", 555},
-		{"MAIL FROM:<sender@example.org> BODY=binarymime", 555},
-		{"MAIL FROM:<sender@example.org> BODY=8BITMIME", 250},
-		{"RCPT TO:<recipient@example.net>", 250},
-		{"BDAT 6 LAST\r\nbody", 250},
-	} {
-		if err := smtptest.Cmd(client.Text, step.code, "%s", step.command); err != nil {
-			t.Errorf("%q: %v", step.command, err)
-		}
-	}
 	if err := client.Quit(); err != nil {
 		t.Errorf("QUIT failed: %v", err)
+	}
+
+	c := dialRaw(t, srv.Addr)
+	if reply := c.send("EHLO localhost"); !strings.HasPrefix(reply, "250") {
+		t.Fatalf("EHLO reply = %q, want 250", reply)
+	}
+	for _, body := range []string{"BINARYMIME", "binarymime"} {
+		if reply := c.send("MAIL FROM:<sender@example.org> BODY=%s", body); !strings.HasPrefix(reply, "555 5.5.4 ") {
+			t.Errorf("MAIL reply for BODY=%s = %q, want 555 5.5.4", body, reply)
+		}
+	}
+
+	openTransaction(t, c, "MAIL FROM:<sender@example.org> BODY=8BITMIME")
+	if reply := bdat(t, c, "body\r\n", true); !strings.HasPrefix(reply, "250") {
+		t.Fatalf("BDAT reply = %q, want 250", reply)
+	}
+	msg := <-got
+	if msg.readErr != nil {
+		t.Errorf("read the message: %v", msg.readErr)
+	}
+	if msg.bodyType != "8BITMIME" || msg.body != "body\r\n" {
+		t.Errorf("got the message %q of type %q, want %q of type 8BITMIME", msg.body, msg.bodyType, "body\r\n")
 	}
 }
 
