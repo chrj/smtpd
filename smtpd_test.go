@@ -929,10 +929,6 @@ func TestLongLine(t *testing.T) {
 
 }
 
-// TestEnvelopeReceived covered Envelope.AddReceivedLine, which was removed
-// as part of the streaming-Data migration. A replacement will be designed
-// along with the redesigned helper (see v2_proposal.md §Envelope.AddReceivedLine).
-
 func TestTLSListener(t *testing.T) {
 	t.Parallel()
 

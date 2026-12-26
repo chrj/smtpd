@@ -1374,19 +1374,7 @@ This is also the v2 replacement for v1's `Envelope.AddReceivedLine`:
 func addReceivedHeader() smtpd.Middleware {
     return smtpd.Middleware{
         Handler: func(ctx context.Context, peer smtpd.Peer, env *smtpd.Envelope) (context.Context, error) {
-            body, err := io.ReadAll(env.Data)
-            if err != nil {
-                return ctx, err
-            }
-
-            header := fmt.Sprintf(
-                "Received: from %s by %s; %s\r\n",
-                peer.Addr.String(),
-                peer.ServerName,
-                time.Now().UTC().Format(time.RFC1123Z),
-            )
-
-            env.Data = io.NopCloser(bytes.NewReader(append([]byte(header), body...)))
+            env.Prepend(smtpd.Received{Peer: peer, SMTPUTF8: env.SMTPUTF8}.String())
             return ctx, nil
         },
     }
@@ -1394,6 +1382,16 @@ func addReceivedHeader() smtpd.Middleware {
 
 srv.Use(addReceivedHeader())
 ```
+
+`Envelope.Prepend` puts any text in front of the message, so it works for other
+header fields as well. The text must end with `<CRLF>`.
+
+`smtpd.Received` writes the header field of RFC 5321 section 4.4. It can also
+hold the reverse name of the client, an ID and the recipient. The client
+chooses its HELO name, so `Received` replaces the characters of that name that
+have a meaning in the field, and the ones outside printable US-ASCII. A client
+can thus not write an address of its own into it. `Received` also cuts a long
+name, so that no line is longer than RFC 5322 permits.
 
 ### Propagating values through context
 
@@ -1906,8 +1904,8 @@ into the upstream writer.
 ### 4. `Envelope.AddReceivedLine` → middleware `Handler`
 
 v1's helper was removed along with the old buffered `Envelope.Data`. In v2,
-inject the `Received:` line in a middleware `Handler`, then replace `env.Data`
-with a new reader:
+put the `Received:` line in front of the message with `Envelope.Prepend`, in a
+middleware `Handler`:
 
 ```go
 srv.Use(addReceivedHeader())

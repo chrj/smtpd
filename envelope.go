@@ -3,6 +3,7 @@ package smtpd
 import (
 	"io"
 	"slices"
+	"strings"
 )
 
 // BodyType is the value of the BODY parameter of MAIL FROM. RFC 1652 gives
@@ -82,6 +83,37 @@ type Envelope struct {
 	// Recipients, and nil there gives that recipient the reply of the
 	// message.
 	recipientErrs []error
+}
+
+// Prepend puts text in front of the message, such as a header field. The text
+// must end with <CRLF>. A later call puts its text in front of the earlier one.
+//
+// Call it from a hook that has the message: CheckData, or the Handler of a
+// middleware. In CheckDataPreflight the message is not there yet, and the text
+// does not reach it. The text does not count for Server.MaxMessageSize.
+//
+// On an envelope without Data, the text becomes the whole message.
+//
+// Prepend changes no character of text. A value of the client inside it, such
+// as Peer.HeloName, can hold characters that have a meaning in a header field.
+// Received makes such a value safe for its own field.
+func (e *Envelope) Prepend(text string) {
+	if e.Data == nil {
+		e.Data = io.NopCloser(strings.NewReader(text))
+		return
+	}
+
+	e.Data = prependedData{
+		Reader: io.MultiReader(strings.NewReader(text), e.Data),
+		Closer: e.Data,
+	}
+}
+
+// prependedData is a message with text in front of it. Close goes to the
+// message itself.
+type prependedData struct {
+	io.Reader
+	io.Closer
 }
 
 // preflightCopy gives the envelope that a CheckDataPreflight hook reads. It
