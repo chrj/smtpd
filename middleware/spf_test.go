@@ -439,17 +439,22 @@ func TestSPFCheckGivesTheResult(t *testing.T) {
 		sender string
 		want   SPFResult
 	}{
-		{"pass", smtpd.Peer{Addr: tcp}, "user@pass.example", SPFResult{"pass", "pass.example"}},
-		{"fail", smtpd.Peer{Addr: tcp}, "user@fail.example", SPFResult{"fail", "fail.example"}},
-		{"softfail", smtpd.Peer{Addr: tcp}, "user@softfail.example", SPFResult{"softfail", "softfail.example"}},
-		{"neutral", smtpd.Peer{Addr: tcp}, "user@neutral.example", SPFResult{"neutral", "neutral.example"}},
-		{"a record that does not read", smtpd.Peer{Addr: tcp}, "user@broken.example", SPFResult{"permerror", "broken.example"}},
-		{"no record", smtpd.Peer{Addr: tcp}, "user@none.example", SPFResult{"none", "none.example"}},
-		{"the null sender", smtpd.Peer{Addr: tcp, HeloName: "pass.example"}, "", SPFResult{"pass", "pass.example"}},
-		{"an @ in a quoted local part", smtpd.Peer{Addr: tcp}, `"x@pass.example"@fail.example`, SPFResult{"fail", "fail.example"}},
-		{"a domain of Unicode", smtpd.Peer{Addr: tcp}, "user@bücher.example", SPFResult{"fail", "xn--bcher-kva.example"}},
-		{"a domain without an A-label form", smtpd.Peer{Addr: tcp}, "user@a\uFFFDb.example", SPFResult{"none", "a\uFFFDb.example"}},
-		{"a unix socket", smtpd.Peer{Addr: &net.UnixAddr{Name: "/run/smtp"}}, "user@fail.example", SPFResult{"none", "fail.example"}},
+		{"pass", smtpd.Peer{Addr: tcp}, "user@pass.example", SPFResult{Result: spf.Pass, Domain: "pass.example"}},
+		{"fail", smtpd.Peer{Addr: tcp}, "user@fail.example", SPFResult{Result: spf.Fail, Domain: "fail.example"}},
+		{"softfail", smtpd.Peer{Addr: tcp}, "user@softfail.example", SPFResult{Result: spf.SoftFail, Domain: "softfail.example"}},
+		{"neutral", smtpd.Peer{Addr: tcp}, "user@neutral.example", SPFResult{Result: spf.Neutral, Domain: "neutral.example"}},
+		{"a record that does not read", smtpd.Peer{Addr: tcp}, "user@broken.example", SPFResult{Result: spf.PermError, Domain: "broken.example"}},
+		{"no record", smtpd.Peer{Addr: tcp}, "user@none.example", SPFResult{Result: spf.None, Domain: "none.example"}},
+		{"the null sender", smtpd.Peer{Addr: tcp, HeloName: "pass.example"}, "", SPFResult{Result: spf.Pass, Domain: "pass.example"}},
+		{"a sender without an @", smtpd.Peer{Addr: tcp, HeloName: "pass.example"}, "postmaster", SPFResult{Result: spf.Pass, Domain: "pass.example"}},
+		{"a sender with an empty domain", smtpd.Peer{Addr: tcp, HeloName: "pass.example"}, "user@", SPFResult{Result: spf.Pass, Domain: "pass.example"}},
+		{"a HELO name of Unicode", smtpd.Peer{Addr: tcp, HeloName: "bücher.example"}, "", SPFResult{Result: spf.Fail, Domain: "xn--bcher-kva.example"}},
+		{"an @ in a quoted local part", smtpd.Peer{Addr: tcp}, `"x@pass.example"@fail.example`, SPFResult{Result: spf.Fail, Domain: "fail.example"}},
+		{"a domain of Unicode", smtpd.Peer{Addr: tcp}, "user@bücher.example", SPFResult{Result: spf.Fail, Domain: "xn--bcher-kva.example"}},
+		{"a domain without an A-label form", smtpd.Peer{Addr: tcp}, "user@a\uFFFDb.example", SPFResult{Result: spf.None, Domain: "a\uFFFDb.example"}},
+		{"a unix socket", smtpd.Peer{Addr: &net.UnixAddr{Name: "/run/smtp"}}, "user@fail.example", SPFResult{Result: spf.None, Domain: "fail.example"}},
+		{"a unix socket and a domain of Unicode", smtpd.Peer{Addr: &net.UnixAddr{Name: "/run/smtp"}}, "user@bücher.example", SPFResult{Result: spf.None, Domain: "xn--bcher-kva.example"}},
+		{"a unix socket and the null sender", smtpd.Peer{Addr: &net.UnixAddr{Name: "/run/smtp"}, HeloName: "bücher.example"}, "", SPFResult{Result: spf.None, Domain: "xn--bcher-kva.example"}},
 	}
 
 	for _, tt := range tests {

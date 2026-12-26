@@ -58,6 +58,12 @@ type RBLListing struct {
 	// List is the name of the list, as RBL got it.
 	List string
 
+	// Codes are the addresses in 127.0.0.0/8 that the list answered with. A
+	// list that joins others tells with them which one holds the address: in
+	// zen.spamhaus.org, 127.0.0.2 is a source of spam, and 127.0.0.10 is an
+	// address of an end user. The operator of the list gives the meaning.
+	Codes []netip.Addr
+
 	// Text is the TXT record of the listing, which often gives the reason. It
 	// is empty when the list has none.
 	Text string
@@ -77,9 +83,11 @@ func (r *RBLChecker) Check(ctx context.Context, peer smtpd.Peer) []RBLListing {
 		return nil
 	}
 
+	reversedIP := reverseIP(tcpAddr.IP)
+
 	var listings []RBLListing
 	for _, list := range r.lists {
-		if listing, ok := r.lookup(ctx, tcpAddr.IP, list); ok {
+		if listing, ok := r.lookup(ctx, tcpAddr.IP, reversedIP, list); ok {
 			listings = append(listings, listing)
 		}
 	}
@@ -95,8 +103,10 @@ func (r *RBLChecker) ConnectionCheck(ctx context.Context, peer smtpd.Peer) error
 		return nil
 	}
 
+	reversedIP := reverseIP(tcpAddr.IP)
+
 	for _, list := range r.lists {
-		listing, ok := r.lookup(ctx, tcpAddr.IP, list)
+		listing, ok := r.lookup(ctx, tcpAddr.IP, reversedIP, list)
 		if !ok {
 			continue
 		}
@@ -117,11 +127,12 @@ func (r *RBLChecker) ConnectionCheck(ctx context.Context, peer smtpd.Peer) error
 }
 
 // lookup looks ip up in one list. ok is false for an address that the list
-// does not hold, and for a list that gave no usable answer.
-func (r *RBLChecker) lookup(ctx context.Context, ip net.IP, list string) (listing RBLListing, ok bool) {
-	query := fmt.Sprintf("%s.%s", reverseIP(ip), list)
+// does not hold, and for a list that gave no usable answer. reversedIP is the
+// form of ip that reverseIP gives.
+func (r *RBLChecker) lookup(ctx context.Context, ip net.IP, reversedIP, list string) (listing RBLListing, ok bool) {
+	query := fmt.Sprintf("%s.%s", reversedIP, list)
 
-	listed, err := r.listed(ctx, query)
+	codes, err := r.codes(ctx, query)
 	if err != nil {
 		smtpd.LoggerFromContext(ctx).WarnContext(ctx, "RBL lookup failed, the list counts as clean",
 			slog.String("ip", ip.String()),
@@ -130,11 +141,11 @@ func (r *RBLChecker) lookup(ctx context.Context, ip net.IP, list string) (listin
 		)
 		return RBLListing{}, false
 	}
-	if !listed {
+	if len(codes) == 0 {
 		return RBLListing{}, false
 	}
 
-	listing = RBLListing{List: list}
+	listing = RBLListing{List: list, Codes: codes}
 	if txt, err := r.resolver.LookupTXT(ctx, query); err == nil {
 		listing.Text = strings.Join(txt, " ")
 	}
@@ -155,17 +166,17 @@ func reverseIP(ip net.IP) string {
 	return strings.TrimSuffix(sb.String(), ".")
 }
 
-// listed looks query up in its list. A name that does not exist means that
-// the list does not hold the address.
-func (r *RBLChecker) listed(ctx context.Context, query string) (bool, error) {
+// codes looks query up in its list. A name that does not exist means that the
+// list does not hold the address, and it gives no codes.
+func (r *RBLChecker) codes(ctx context.Context, query string) ([]netip.Addr, error) {
 	addrs, err := r.resolver.LookupHost(ctx, query)
 	if dnsErr, ok := errors.AsType[*net.DNSError](err); ok && dnsErr.IsNotFound {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return isListing(addrs)
+	return listingCodes(addrs)
 }
 
 var (
@@ -180,32 +191,32 @@ var (
 	rblRefusals = netip.MustParsePrefix("127.255.255.0/24")
 )
 
-// isListing reads the answer of a list. A refusal counts before a listing in
-// the same answer.
+// listingCodes gives the addresses of an answer that are a listing. A refusal
+// counts before a listing in the same answer.
 //
 // An answer with no address in 127.0.0.0/8 is an error, because a list gives
 // no address at all for a client that it does not hold. Such an answer comes
 // from a domain that expired, for example, or from a resolver that answers for
 // names that do not exist. The list then finds no client any more.
-func isListing(addrs []string) (bool, error) {
-	listed := false
+func listingCodes(addrs []string) ([]netip.Addr, error) {
+	var codes []netip.Addr
 	for _, a := range addrs {
 		addr, err := netip.ParseAddr(a)
 		if err != nil {
-			return false, fmt.Errorf("read the answer of the list: %w", err)
+			return nil, fmt.Errorf("read the answer of the list: %w", err)
 		}
 		addr = addr.Unmap()
 		if rblRefusals.Contains(addr) {
-			return false, fmt.Errorf("the list refused the query with %s", addr)
+			return nil, fmt.Errorf("the list refused the query with %s", addr)
 		}
 		if rblListings.Contains(addr) {
-			listed = true
+			codes = append(codes, addr)
 		}
 	}
-	if !listed && len(addrs) > 0 {
-		return false, fmt.Errorf("the answer %s has no address in %s", strings.Join(addrs, ", "), rblListings)
+	if len(codes) == 0 && len(addrs) > 0 {
+		return nil, fmt.Errorf("the answer %s has no address in %s", strings.Join(addrs, ", "), rblListings)
 	}
-	return listed, nil
+	return codes, nil
 }
 
 // Compile-time check that ConnectionCheck satisfies PeerCheck.

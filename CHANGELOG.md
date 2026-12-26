@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose next server does not take a binary message. The default stays as it
   was.
 - `middleware.SPFChecker.Check` gives the SPF result and the domain that it is
-  for, and `middleware.RBLChecker.Check` gives every listing of the client.
-  Both refuse nothing. Use them to tag a message, for DMARC, or to write an
+  for. `middleware.RBLChecker.Check` gives every listing of the client, with
+  the codes and the text of the list. Both refuse nothing. Use them to tag a message, for DMARC, or to write an
   `Authentication-Results` field.
 
 ### Fixed

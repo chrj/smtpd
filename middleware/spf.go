@@ -69,26 +69,31 @@ type SPFResult struct {
 	// Result is one of the results of RFC 7208, such as spf.Pass.
 	Result spf.Result
 
-	// Domain is the domain that the check read the policy of, in the A-label
-	// form. It is the domain of the sender, or the HELO name for the null
-	// sender. A domain without an A-label form stands there as it came.
+	// Domain is the domain that the result is for, in the A-label form. It is
+	// the domain of the sender, or the HELO name for a sender without one,
+	// such as the null sender. A domain without an A-label form stands there
+	// as it came.
 	Domain string
 }
 
 // Check does the SPF check and refuses nothing. The sender is the address of
-// MAIL FROM, and an empty sender checks peer.HeloName. Use it where the result
-// does not end the transaction, such as for DMARC, to tag the message, or to
-// write an Authentication-Results field.
+// MAIL FROM, and a sender without a domain checks peer.HeloName. Use it where
+// the result does not end the transaction, such as for DMARC, to tag the
+// message, or to write an Authentication-Results field.
 //
 // A peer without an IP address, such as one on a unix socket, gives spf.None.
 func (s *SPFChecker) Check(ctx context.Context, peer smtpd.Peer, sender string) SPFResult {
 	logger := smtpd.LoggerFromContext(ctx)
 
-	helo := peer.HeloName
-	domain := helo
-	if sender != "" {
-		domain = sender[strings.LastIndexByte(sender, '@')+1:]
+	helo, heloErr := asciiDomain(peer.HeloName)
+	if heloErr != nil {
+		helo = peer.HeloName
 	}
+	checkSender, senderErr := spfSender(sender)
+	if senderErr != nil {
+		checkSender = sender
+	}
+	domain := spfDomain(helo, checkSender)
 
 	tcpAddr, ok := peer.Addr.(*net.TCPAddr)
 	if !ok {
@@ -97,35 +102,27 @@ func (s *SPFChecker) Check(ctx context.Context, peer smtpd.Peer, sender string) 
 
 	// RFC 7208 section 4.3 gives none for a domain that is not well formed,
 	// and a domain without an A-label form is one.
-	checkSender, err := spfSender(sender)
-	if err != nil {
+	if senderErr != nil {
 		logger.InfoContext(ctx, "SPF check gave none, because the domain of the sender has no A-label form",
-			slog.String("sender", sender), slog.String("error", err.Error()))
+			slog.String("sender", sender), slog.String("error", senderErr.Error()))
 		return SPFResult{Result: spf.None, Domain: domain}
 	}
 
 	// The library reads the HELO name for the %{h} macro, and as the domain
-	// to check when the sender is empty. A name without an A-label form goes
+	// to check when the sender has none. A name without an A-label form goes
 	// to the library as it came, and the DNS holds no name of that form.
 	//
 	// Such a name does not end the check as a sender does. The check of a
 	// sender reads the HELO name too, and a client would otherwise send a
 	// name of that kind to get past the policy of its sender.
-	if ascii, err := asciiDomain(helo); err != nil {
+	if heloErr != nil {
 		logger.DebugContext(ctx, "the HELO name has no A-label form, and the SPF check reads it as it came",
-			slog.String("helo", helo), slog.String("error", err.Error()))
-	} else {
-		helo = ascii
+			slog.String("helo", helo), slog.String("error", heloErr.Error()))
 	}
 
 	opts := []spf.Option{spf.WithContext(ctx)}
 	if s.resolver != nil {
 		opts = append(opts, spf.WithResolver(s.resolver))
-	}
-
-	domain = helo
-	if checkSender != "" {
-		domain = checkSender[strings.LastIndexByte(checkSender, '@')+1:]
 	}
 
 	// The error says which part of the policy matched, also for a pass.
@@ -145,6 +142,15 @@ func (s *SPFChecker) check(ctx context.Context, peer smtpd.Peer, sender string) 
 		return smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 7, 24}, Message: "SPF check permanent error"}
 	}
 	return nil
+}
+
+// spfDomain gives the domain that the SPF library checks. The library takes the
+// HELO name for a sender without an "@" and for one with nothing after it.
+func spfDomain(helo, sender string) string {
+	if at := strings.LastIndexByte(sender, '@'); at >= 0 && at+1 < len(sender) {
+		return sender[at+1:]
+	}
+	return helo
 }
 
 // spfSender gives the sender in the form that the SPF library reads.
