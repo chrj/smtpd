@@ -1,15 +1,19 @@
 package middleware
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
+	"net/textproto"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/chrj/smtpd/v2"
+	"github.com/chrj/smtpd/v2/smtptest"
 )
 
 type mockResolver struct {
@@ -21,7 +25,7 @@ func (r *mockResolver) LookupHost(ctx context.Context, host string) ([]string, e
 	if r.blockedHosts[host] {
 		return []string{"127.0.0.2"}, nil
 	}
-	return nil, errors.New("not found")
+	return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 }
 
 func (r *mockResolver) LookupTXT(ctx context.Context, name string) ([]string, error) {
@@ -159,5 +163,176 @@ func TestReverseIP(t *testing.T) {
 		if reversedIP != tt.expected {
 			t.Errorf("expected %s, got %s", tt.expected, reversedIP)
 		}
+	}
+}
+
+// answerResolver gives the answer that it holds for a query. A query that it
+// does not hold gives a name that does not exist.
+type answerResolver map[string]rblAnswer
+
+type rblAnswer struct {
+	addrs []string
+	err   error
+}
+
+func (r answerResolver) LookupHost(_ context.Context, host string) ([]string, error) {
+	if answer, ok := r[host]; ok {
+		return answer.addrs, answer.err
+	}
+	return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+}
+
+func (r answerResolver) LookupTXT(context.Context, string) ([]string, error) {
+	return nil, nil
+}
+
+// TestRBLReadsTheAnswer verifies that only an answer of RFC 5782 is a
+// listing, that the log says when a list gave no usable answer, and that the
+// check then goes on with the next list.
+func TestRBLReadsTheAnswer(t *testing.T) {
+	t.Parallel()
+
+	const (
+		first  = "1.0.0.127.first.example"
+		second = "1.0.0.127.second.example"
+	)
+	broken := &net.DNSError{Err: "server misbehaving", IsTemporary: true}
+
+	tests := []struct {
+		name     string
+		resolver answerResolver
+
+		// wantList is the list that the reply names. It is empty for a
+		// client that the server takes.
+		wantList string
+
+		// wantLog is the cause that the log gives for a list without a
+		// usable answer. It is empty when the log reports no such list.
+		wantLog string
+	}{
+		{name: "a name that does not exist", resolver: answerResolver{}},
+		{
+			name:     "a listing",
+			resolver: answerResolver{first: {addrs: []string{"127.0.0.2"}}},
+			wantList: "first.example",
+		},
+		{
+			name:     "two listings",
+			resolver: answerResolver{first: {addrs: []string{"127.0.0.4", "127.0.0.10"}}},
+			wantList: "first.example",
+		},
+		{
+			name:     "a listing in the IPv6 form",
+			resolver: answerResolver{first: {addrs: []string{"::ffff:127.0.0.2"}}},
+			wantList: "first.example",
+		},
+		{
+			name:     "a listing next to an address outside the range",
+			resolver: answerResolver{first: {addrs: []string{"2001:db8::1", "127.0.0.2"}}},
+			wantList: "first.example",
+		},
+		{
+			name:     "a refused query",
+			resolver: answerResolver{first: {addrs: []string{"127.255.255.254"}}},
+			wantLog:  "127.255.255.254",
+		},
+		{
+			name:     "a refused query in the IPv6 form",
+			resolver: answerResolver{first: {addrs: []string{"::ffff:127.255.255.254"}}},
+			wantLog:  "127.255.255.254",
+		},
+		{
+			name:     "a refused query after a listing",
+			resolver: answerResolver{first: {addrs: []string{"127.0.0.2", "127.255.255.254"}}},
+			wantLog:  "127.255.255.254",
+		},
+		{
+			name:     "a refused query before a listing",
+			resolver: answerResolver{first: {addrs: []string{"127.255.255.254", "127.0.0.2"}}},
+			wantLog:  "127.255.255.254",
+		},
+		{
+			name:     "an address outside 127.0.0.0/8",
+			resolver: answerResolver{first: {addrs: []string{"203.0.113.1"}}},
+			wantLog:  "203.0.113.1",
+		},
+		{
+			name:     "an IPv6 address",
+			resolver: answerResolver{first: {addrs: []string{"2001:db8::1"}}},
+			wantLog:  "2001:db8::1",
+		},
+		{
+			name:     "an answer that is no address",
+			resolver: answerResolver{first: {addrs: []string{"nonsense"}}},
+			wantLog:  "nonsense",
+		},
+		{
+			name:     "a resolver that fails",
+			resolver: answerResolver{first: {err: broken}},
+			wantLog:  "server misbehaving",
+		},
+		{
+			name: "a refused query, and a listing in the next list",
+			resolver: answerResolver{
+				first:  {addrs: []string{"127.255.255.254"}},
+				second: {addrs: []string{"127.0.0.2"}},
+			},
+			wantList: "second.example",
+			wantLog:  "127.255.255.254",
+		},
+		{
+			name: "a failed lookup, and a listing in the next list",
+			resolver: answerResolver{
+				first:  {err: broken},
+				second: {addrs: []string{"127.0.0.2"}},
+			},
+			wantList: "second.example",
+			wantLog:  "server misbehaving",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var log bytes.Buffer
+			rbl := RBL([]string{"first.example", "second.example"}, WithRBLResolver(tt.resolver))
+			srv := smtptest.NewUnstartedServer(nil)
+			t.Cleanup(srv.Close)
+			srv.Config.Logger = slog.New(slog.NewTextHandler(&log, nil))
+			srv.Config.Use(CheckConnection(rbl.ConnectionCheck))
+			srv.Start()
+
+			conn, err := srv.DialContext(context.Background(), "tcp", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCode := 220
+			if tt.wantList != "" {
+				wantCode = 554
+			}
+			_, reply, err := textproto.NewConn(conn).ReadResponse(wantCode)
+			if err != nil {
+				t.Errorf("greeting: %v, want %d", err, wantCode)
+			}
+			if !strings.Contains(reply, tt.wantList) {
+				t.Errorf("greeting: %q, want one with %q", reply, tt.wantList)
+			}
+			_ = conn.Close()
+
+			// Close waits for the session, so nothing writes to the log
+			// after it.
+			srv.Close()
+
+			var failed string
+			for line := range strings.Lines(log.String()) {
+				if strings.Contains(line, "RBL lookup failed") {
+					failed += line
+				}
+			}
+			if (failed != "") != (tt.wantLog != "") || !strings.Contains(failed, tt.wantLog) {
+				t.Errorf("the log reports %q as a failed lookup, want %q", failed, tt.wantLog)
+			}
+		})
 	}
 }

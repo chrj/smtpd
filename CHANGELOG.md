@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `middleware.RBL` takes only an answer in `127.0.0.0/8` as a listing, as
+  RFC 5782 says. Before, every address was one. Spamhaus answers with an
+  address in `127.255.255.0/24` when it refuses a query, such as one through
+  a public resolver, so the check then refused every client with a `554`.
+  Such a list now counts as clean.
+- `middleware.RBL` writes a list without a usable answer to the log: a refused
+  query, an address outside `127.0.0.0/8`, or a failed lookup. Before, a list
+  that did not answer left no trace.
+
 ## [2.10.0] - 2026-12-20
 
 ### Added
