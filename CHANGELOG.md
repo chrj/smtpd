@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-26
+
 ### Added
 
 - `Server.DisableBinaryMIME` takes `BINARYMIME` out of the reply to `EHLO`,
@@ -31,14 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `middleware.RBL` takes only an answer in `127.0.0.0/8` as a listing, as
-  RFC 5782 says. Before, every address was one. Spamhaus answers with an
-  address in `127.255.255.0/24` when it refuses a query, such as one through
-  a public resolver, so the check then refused every client with a `554`.
-  Such a list now counts as clean.
-- `middleware.RBL` writes a list without a usable answer to the log: a refused
-  query, an address outside `127.0.0.0/8`, or a failed lookup. Before, a list
-  that did not answer left no trace.
 - `Envelope.Data` gives a `DATA` message as the client sent it, with `<CRLF>`
   at the end of each line. Before, the server gave each `<CRLF>` as `"\n"`. A
   bare LF then read as a line break, and a check of a DKIM signature had to
@@ -50,6 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `SIZE` parameter of RFC 1870 does. A message just under the limit can now
     be too large.
   - `Data` of a message in `smtptest.Recorder` changes in the same way.
+- `middleware.RBL` takes only an answer in `127.0.0.0/8` as a listing, as
+  RFC 5782 says. Before, every address was one. Spamhaus answers with an
+  address in `127.255.255.0/24` when it refuses a query, such as one through
+  a public resolver, so the check then refused every client with a `554`.
+  Such a list now counts as clean.
+- `middleware.RBL` writes a list without a usable answer to the log: a refused
+  query, an address outside `127.0.0.0/8`, or a failed lookup. Before, a list
+  that did not answer left no trace.
 
 ## [2.10.0] - 2026-12-20
 
@@ -1188,7 +1190,8 @@ walkthrough.
 - `Peer.Password` — the password is still passed to the `Authenticate` hook but
   is no longer stored on `Peer`.
 
-[Unreleased]: https://github.com/chrj/smtpd/compare/v2.10.0...main
+[Unreleased]: https://github.com/chrj/smtpd/compare/v2.11.0...main
+[2.11.0]: https://github.com/chrj/smtpd/releases/tag/v2.11.0
 [2.10.0]: https://github.com/chrj/smtpd/releases/tag/v2.10.0
 [2.9.0]: https://github.com/chrj/smtpd/releases/tag/v2.9.0
 [2.8.0]: https://github.com/chrj/smtpd/releases/tag/v2.8.0
