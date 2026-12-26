@@ -108,7 +108,7 @@ func TestServerDelivery(t *testing.T) {
 			if len(got.Recipients) != 1 || got.Recipients[0] != testRecipient {
 				t.Errorf("Recipients: got %q, want [%q]", got.Recipients, testRecipient)
 			}
-			if want := "Subject: test\n\nThis is the email body\n"; string(got.Data) != want {
+			if want := "Subject: test\r\n\r\nThis is the email body\r\n"; string(got.Data) != want {
 				t.Errorf("Data: got %q, want %q", string(got.Data), want)
 			}
 			// net/smtp greets with "localhost" when the test sets no name.

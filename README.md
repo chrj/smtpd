@@ -687,11 +687,15 @@ commands. A client behind a relay then writes a transaction of its own into
 the session of that relay. The relay never saw the sender of that
 transaction. This is known as SMTP smuggling.
 
-`Envelope.Data` gives each `<CRLF>` as `"\n"`. A CR or an LF that stood alone
-arrives as it came, so a bare LF and a line break read the same there. A
-handler that sends the message on with `net/smtp` needs no care for that. The
-writer of `Client.Data` sends each `"\n"` as `<CRLF>`, and it escapes each dot
-at the start of a line.
+`Envelope.Data` gives the message as the client sent it, with `<CRLF>` at the
+end of each line. The server takes off only the dot that ends the message and
+the dots that are escapes. A `BDAT` message arrives in the same form, so a
+handler can check a DKIM signature or make a hash of either one.
+
+A handler that needs the message with `"\n"` alone converts it. The parser of
+`net/mail` takes both forms. A handler that sends the message on with
+`net/smtp` converts nothing. The writer of `Client.Data` sends a `<CRLF>` as it
+is, and it escapes each dot at the start of a line.
 
 A client that ends its message with `<LF>.<LF>` gets no reply. The server
 waits for `<CRLF>.<CRLF>` until `Server.DataTimeout`, and then it closes the

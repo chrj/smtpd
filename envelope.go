@@ -42,6 +42,9 @@ type Envelope struct {
 	// remove or reorder its addresses.
 	Recipients []string
 
+	// Data gives the message as the client sent it, with <CRLF> at the end of
+	// each line. For a DATA message, the server takes off only the dot that
+	// ends the message and the dots that escape a dot at the start of a line.
 	Data io.ReadCloser
 
 	// BodyType is the value of the BODY parameter of MAIL FROM. The empty

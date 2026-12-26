@@ -165,10 +165,8 @@ func TestSMTPUTF8ReachesTheHandler(t *testing.T) {
 				t.Fatalf("close body failed: %v", err)
 			}
 
-			// The DATA reader gives the body with the line breaks of the
-			// host, in the way that the standard library reads a dot stream.
 			want := test.want
-			want.body = "Subject: Grüße\n\nA short body.\n"
+			want.body = "Subject: Grüße\r\n\r\nA short body.\r\n"
 
 			assertMessage(t, <-got, want)
 
@@ -291,7 +289,7 @@ func TestNonASCIIAddressWithoutTheExtension(t *testing.T) {
 	assertMessage(t, <-got, message{
 		sender:     "jörg@example.org",
 		recipients: []string{"用户@example.net"},
-		body:       "body\n",
+		body:       "body\r\n",
 	})
 
 	if err := c.Quit(); err != nil {
