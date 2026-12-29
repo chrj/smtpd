@@ -3,12 +3,14 @@ package middleware
 import (
 	"context"
 	"net"
+	"net/textproto"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
 	"blitiri.com.ar/go/spf"
 	"github.com/chrj/smtpd/v2"
+	"github.com/chrj/smtpd/v2/smtptest"
 )
 
 var _ spf.DNSResolver = &mockSPFResolver{}
@@ -412,6 +414,53 @@ func TestSPFAtStages(t *testing.T) {
 	}
 	if _, err := mw.CheckHelo(context.Background(), peer, "fail.com"); err == nil {
 		t.Error("expected SPF block at HELO")
+	}
+}
+
+// TestSPFHeloCheckOnASession confirms that the check gets the HELO name of the
+// client from the server.
+func TestSPFHeloCheckOnASession(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		helo string
+		want int
+	}{
+		{"the policy permits the client", "pass.com", 250},
+		{"the policy refuses the client", "fail.com", 550},
+		{"no policy", "none.com", 250},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			resolver := &mockSPFResolver{
+				results: map[string][]string{
+					"pass.com": {"v=spf1 ip4:1.2.3.4 -all"},
+					"fail.com": {"v=spf1 ip4:5.6.7.8 -all"},
+				},
+			}
+			srv := smtptest.NewUnstartedPipeServer(nil)
+			srv.PeerAddr = &net.TCPAddr{IP: net.ParseIP("1.2.3.4"), Port: 40000}
+			srv.Config.Use(CheckHelo(SPF(WithSPFResolver(resolver)).HeloCheck))
+			srv.Start()
+			t.Cleanup(srv.Close)
+
+			conn, err := srv.DialContext(t.Context(), "tcp", srv.Addr)
+			if err != nil {
+				t.Fatalf("dial the server: %v", err)
+			}
+			c := textproto.NewConn(conn)
+			t.Cleanup(func() { _ = c.Close() })
+			if _, _, err := c.ReadResponse(220); err != nil {
+				t.Fatalf("greeting of the server: %v", err)
+			}
+			if err := smtptest.Cmd(c, tt.want, "EHLO %s", tt.helo); err != nil {
+				t.Errorf("EHLO %s: %v", tt.helo, err)
+			}
+		})
 	}
 }
 

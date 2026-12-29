@@ -115,16 +115,29 @@ func (s *session) handleHELO(ctx context.Context, cmd *command) context.Context 
 		ctx = s.reset(ctx)
 	}
 
-	var err error
-	ctx, err = s.server.checkHelo(ctx, s.peer, name)
+	ctx, err := s.checkHelo(ctx, name, SMTP)
 	if err != nil {
 		return s.replyError(ctx, err)
 	}
 
-	s.peer.HeloName = name
-	s.peer.Protocol = SMTP
 	return s.reply(ctx, 250, "Go ahead")
 
+}
+
+// checkHelo runs the CheckHelo hooks with the peer as the greeting gives it.
+// The session takes that peer only if no hook refuses the greeting.
+func (s *session) checkHelo(ctx context.Context, name string, protocol Protocol) (context.Context, error) {
+	peer := s.peer
+	peer.HeloName = name
+	peer.Protocol = protocol
+
+	ctx, err := s.server.checkHelo(ctx, peer, name)
+	if err != nil {
+		return ctx, err
+	}
+
+	s.peer = peer
+	return ctx, nil
 }
 
 func (s *session) handleEHLO(ctx context.Context, cmd *command) context.Context {
@@ -146,14 +159,10 @@ func (s *session) greetExtended(ctx context.Context, cmd *command, protocol Prot
 		ctx = s.reset(ctx)
 	}
 
-	var err error
-	ctx, err = s.server.checkHelo(ctx, s.peer, name)
+	ctx, err := s.checkHelo(ctx, name, protocol)
 	if err != nil {
 		return s.replyError(ctx, err)
 	}
-
-	s.peer.HeloName = name
-	s.peer.Protocol = protocol
 
 	return s.replyMultiline(ctx, 250, s.server.Hostname, s.extensions()...)
 

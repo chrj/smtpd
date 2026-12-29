@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `CheckHelo` hook gets the `HeloName` and the `Protocol` of the greeting on
+  its `Peer`. Before, both were empty at the first greeting, and a later
+  greeting gave the values of the one before it.
+  - `middleware.CheckHelo(middleware.SPF().HeloCheck)` had no name to check, so
+    it refused no client. It now refuses a client if the SPF record of its HELO
+    name does not permit the address. It also refuses one if that SPF record
+    has an error.
+
 ## [2.11.0] - 2026-12-26
 
 ### Added

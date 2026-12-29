@@ -190,6 +190,10 @@ type Middleware struct {
 
 	// Per-phase hooks. nil = no contribution to that phase. Hooks run in
 	// Use order; the first non-nil error short-circuits the phase.
+	//
+	// CheckHelo gets the peer with the HeloName and the Protocol of the
+	// greeting. If a hook refuses the greeting, the session keeps the values
+	// from before it.
 	CheckConnection func(ctx context.Context, peer Peer) (context.Context, error)
 	CheckHelo       func(ctx context.Context, peer Peer, name string) (context.Context, error)
 	CheckSender     func(ctx context.Context, peer Peer, addr string) (context.Context, error)

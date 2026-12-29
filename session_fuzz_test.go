@@ -264,10 +264,10 @@ func FuzzXCLIENT(f *testing.F) {
 	f.Add("")
 
 	f.Fuzz(func(t *testing.T, arg string) {
-		// The first greeting of the session reads the name that the XCLIENT
-		// command left on the peer, before that greeting writes its own.
+		// The greeting starts with a reset if the peer has a name. The Reset
+		// hook then reads the name that the XCLIENT command left on the peer.
 		var (
-			greeted  bool
+			wasReset bool
 			heloName string
 		)
 
@@ -278,11 +278,11 @@ func FuzzXCLIENT(f *testing.F) {
 			TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/32")},
 		}
 		srv.Use(Middleware{
-			CheckHelo: func(ctx context.Context, peer Peer, _ string) (context.Context, error) {
-				if !greeted {
-					greeted, heloName = true, peer.HeloName
+			Reset: func(ctx context.Context, peer Peer) context.Context {
+				if !wasReset {
+					wasReset, heloName = true, peer.HeloName
 				}
-				return ctx, nil
+				return ctx
 			},
 		})
 
