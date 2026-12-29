@@ -415,7 +415,7 @@ func TestInjectAddr(t *testing.T) {
 }
 
 // TestInjectCloseEndsADelay closes the server while a fault waits for an hour.
-// The delay ends with the session, so Close does not wait for the hour.
+// The delay ends at the timeout of Close, so Close does not wait for the hour.
 func TestInjectCloseEndsADelay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		srv := startInject(nil, false, smtptest.Fault{At: smtptest.AtRcpt, Delay: time.Hour})

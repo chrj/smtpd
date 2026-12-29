@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `Shutdown` lets the messages in progress finish. Before, it canceled the
+  context of every session at once, so a handler that obeys its context
+  failed, and the client had to send the message again.
+  - The contexts now end at the deadline of the context that `Shutdown` gets.
+    A handler that waits for its own context to end now holds `Shutdown` until
+    that deadline.
+  - A session outside a transaction gets `421 4.3.2` and ends at once. Before,
+    an idle client held `Shutdown` until the deadline, and its connection then
+    closed without a reply.
+  - A client inside a transaction can complete its message. The session ends
+    with the same `421` after it.
+- `smtptest.Server.Close` follows `Shutdown`. It no longer waits five seconds
+  for an idle client, and the `Err` of such a session is now nil. A handler
+  or a fault with a `Delay` now runs for up to five seconds after the call.
+
 ### Fixed
 
 - A `CheckHelo` hook gets the `HeloName` and the `Protocol` of the greeting on

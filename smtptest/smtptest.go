@@ -46,8 +46,8 @@ import (
 // A test of the package shortens it, so this is a variable.
 var handshakeTimeout = 10 * time.Second
 
-// shutdownTimeout is the time that Close gives the sessions that are still
-// open before it closes their connections.
+// shutdownTimeout is the time that Close gives the messages in progress
+// before it closes their connections.
 const shutdownTimeout = 5 * time.Second
 
 // Server is an SMTP server that listens on a port of the loopback interface
@@ -307,8 +307,10 @@ func (s *Server) DialContext(ctx context.Context, network, addr string) (net.Con
 	return conn, nil
 }
 
-// Close stops the server and waits for the sessions that are still open. The
-// second call and every call after it does nothing.
+// Close stops the server. A session between two messages ends at once with a
+// 421 reply. Close waits five seconds for a message in progress, and it then
+// cancels the context of its handler and closes the connection. The second
+// call and every call after it does nothing.
 func (s *Server) Close() {
 	serveErr := s.serveErr
 	s.serveErr = nil
@@ -330,7 +332,7 @@ func (s *Server) Close() {
 		// reason for that stop comes from serveErr below, which is the
 		// better message.
 	case errors.Is(err, context.DeadlineExceeded):
-		// A test that ends with a connection still open reaches this every
+		// A test that ends with a transaction still open reaches this every
 		// time. Shutdown closed those connections, so the server is down.
 		// The note goes to stderr because a test failure is the usual cause,
 		// and a panic here would hide it.

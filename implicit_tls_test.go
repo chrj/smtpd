@@ -117,8 +117,8 @@ func TestImplicitTLSOverTheLimitClosesWithoutAReply(t *testing.T) {
 }
 
 // TestShutdownEndsASessionInTheTLSHandshake verifies that Shutdown does not
-// wait for a client that never starts the TLS handshake. Shutdown cancels the
-// context of every session, and the handshake reads that context.
+// wait for a client that never starts the TLS handshake, because such a client
+// has no message on its way.
 func TestShutdownEndsASessionInTheTLSHandshake(t *testing.T) {
 	t.Parallel()
 
