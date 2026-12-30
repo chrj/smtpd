@@ -484,8 +484,9 @@ In TLS 1.3, `crypto/tls` sends a session ticket before the client finished the
 handshake. The mail servers of Microsoft, such as those of Outlook.com, can
 then close the connection. They send the mail again without encryption, and a
 server with `RequireTLS` refuses it. The log shows `tls handshake failed` with
-the error `EOF`. The Go issue is [70232](https://go.dev/issue/70232). Without
-tickets, a client that comes back does the full handshake again.
+the error `EOF`, and the attribute `remedy` names this setting. The Go issue is
+[70232](https://go.dev/issue/70232). Without tickets, a client that comes back
+does the full handshake again.
 
 The server does not change `TLSConfig`, so this setting stays with the caller.
 

@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"strings"
 	"sync"
@@ -404,5 +406,71 @@ func TestSTARTTLSTakesANewAUTH(t *testing.T) {
 
 	if reply := c.send("AUTH PLAIN %s", authPLAIN("user", "pass")); !strings.HasPrefix(reply, "235") {
 		t.Fatalf("the AUTH after TLS = %q, want 235", reply)
+	}
+}
+
+// TestSTARTTLSHandshakeRemedy covers the log of a client that ends the
+// connection in the handshake, as the mail servers of Microsoft do when they
+// get a session ticket in TLS 1.3. The remedy is in the log only where it can
+// apply.
+func TestSTARTTLSHandshakeRemedy(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		ticketsDisabled bool
+		callback        bool
+		clientMax       uint16 // zero for a client that sends no ClientHello
+		want            bool
+	}{
+		{name: "TLS 1.3 with tickets", clientMax: tls.VersionTLS13, want: true},
+		{name: "TLS 1.3 without tickets", clientMax: tls.VersionTLS13, ticketsDisabled: true},
+		{name: "TLS 1.3 with GetConfigForClient", clientMax: tls.VersionTLS13, callback: true},
+		{name: "TLS 1.2 with tickets", clientMax: tls.VersionTLS12},
+		{name: "no ClientHello"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var out syncBuffer
+			ts := newTestServer(t, &smtpd.Server{Logger: slog.New(slog.NewTextHandler(&out, nil))}, nil)
+			ts.TLS = &tls.Config{SessionTicketsDisabled: tc.ticketsDisabled}
+			if tc.callback {
+				ts.TLS.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return nil, nil }
+			}
+			ts.StartSTARTTLS()
+
+			c := dialRaw(t, ts.Addr)
+			c.send("EHLO localhost")
+			if got := c.send("STARTTLS"); got != "220 2.0.0 Go ahead" {
+				t.Fatalf("STARTTLS = %q, want 220 2.0.0 Go ahead", got)
+			}
+
+			tcp := c.conn.(*net.TCPConn)
+			if tc.clientMax == 0 {
+				_ = tcp.CloseWrite()
+			} else {
+				conf := ts.ClientTLSConfig()
+				conf.MaxVersion = tc.clientMax
+				// The client leaves after it read the certificate of the server.
+				conf.VerifyConnection = func(tls.ConnectionState) error {
+					return errors.Join(errors.New("the client leaves"), tcp.CloseWrite())
+				}
+				if err := tls.Client(tcp, conf).Handshake(); err == nil {
+					t.Fatal("the handshake succeeded, want an error")
+				}
+			}
+			_, _ = io.Copy(io.Discard, tcp)
+
+			log := out.String()
+			if !strings.Contains(log, `msg="tls handshake failed"`) || !strings.Contains(log, "err=EOF") {
+				t.Fatalf("the log does not hold the failed handshake with EOF:\n%s", log)
+			}
+			if got := strings.Contains(log, "set SessionTicketsDisabled"); got != tc.want {
+				t.Errorf("the log holds the remedy: %t, want %t:\n%s", got, tc.want, log)
+			}
+		})
 	}
 }

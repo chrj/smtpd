@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The log line `tls handshake failed` has a `remedy` when a client closes a TLS
+  1.3 handshake after `STARTTLS` and the server sends session tickets. It names
+  `SessionTicketsDisabled`.
+
 ### Changed
 
 - The documentation of `Server.TLSConfig` tells a server that takes mail from
