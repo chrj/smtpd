@@ -361,12 +361,8 @@ func (s *session) serve(ctx context.Context) {
 		// the address that they read. A session without one ends here, so no
 		// hook runs with the address of the proxy.
 		var err error
-		stopping := !s.startWait(s.interruptRead)
-		if !stopping {
-			ctx, err = s.readProxyHeader(ctx)
-			stopping = s.endWait() && isTimeout(err)
-		}
-		if stopping {
+		ctx, err = s.readProxyHeader(ctx)
+		if errors.Is(err, ErrServerClosed) {
 			// The address of the client is not known, so nobody gets a reply.
 			return
 		}

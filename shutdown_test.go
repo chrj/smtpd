@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,11 +29,13 @@ func startShutdown(ctx context.Context, t *testing.T, ts *smtptest.Server) <-cha
 
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		conn, err := net.Dial("tcp", ts.Addr)
-		if err != nil {
+		// The address is free once the listener closed. A dial would tell the
+		// same, but it adds a session that the hooks of the test see.
+		l, err := net.Listen("tcp", ts.Addr)
+		if err == nil {
+			_ = l.Close()
 			break
 		}
-		_ = conn.Close()
 		if time.Now().After(deadline) {
 			t.Fatal("the listener is still open 3s after the call to Shutdown")
 		}
@@ -324,5 +328,83 @@ func TestShutdownEndsASessionThatWaitsForAPROXYHeader(t *testing.T) {
 	}
 	if _, err := rec.Snapshot(); err != nil {
 		t.Errorf("Disconnect err = %v, want nil", err)
+	}
+}
+
+// hookListener gives connections that call beforeDeadline once, ahead of the
+// first read deadline. It closes closed when the listener closes.
+type hookListener struct {
+	net.Listener
+	beforeDeadline func()
+	closed         chan struct{}
+	once           sync.Once
+}
+
+func (l *hookListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &hookConn{Conn: conn, beforeDeadline: l.beforeDeadline}, nil
+}
+
+func (l *hookListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return l.Listener.Close()
+}
+
+type hookConn struct {
+	net.Conn
+	beforeDeadline func()
+	called         atomic.Bool
+}
+
+func (c *hookConn) SetReadDeadline(t time.Time) error {
+	if c.called.CompareAndSwap(false, true) {
+		c.beforeDeadline()
+	}
+	return c.Conn.SetReadDeadline(t)
+}
+
+// TestShutdownBeforeTheDeadlineOfAPROXYHeader calls Shutdown at the moment
+// that the session sets the read deadline for the header. That deadline must
+// not take the place of the one that ends the wait.
+func TestShutdownBeforeTheDeadlineOfAPROXYHeader(t *testing.T) {
+	t.Parallel()
+
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+
+	server := &smtpd.Server{
+		Logger:              testLogger(t),
+		EnableProxyProtocol: true,
+		TrustedProxies:      []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	result := make(chan error, 1)
+	l := &hookListener{Listener: inner, closed: make(chan struct{})}
+	l.beforeDeadline = func() {
+		go func() { result <- server.Shutdown(ctx) }()
+		<-l.closed
+
+		// Shutdown holds the lock that Addr takes until every session knows.
+		_ = server.Addr()
+	}
+
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(l) }()
+
+	dialIdle(t, inner.Addr().String())
+
+	if err := waitShutdown(t, result); err != nil {
+		t.Errorf("Shutdown() = %v, want nil", err)
+	}
+	if err := <-served; !errors.Is(err, smtpd.ErrServerClosed) {
+		t.Errorf("Serve() = %v, want %v", err, smtpd.ErrServerClosed)
 	}
 }
