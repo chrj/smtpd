@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-30
+
 ### Added
 
 - A server can serve more than one listener: call `Serve` once for each one.
@@ -15,11 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `Server.MaxConnections` counts the connections of all listeners of a server
-  together. Before, each `Serve` call had the whole limit for itself. A server
-  with one listener sees no change.
-- `Shutdown` gives no error for a listener that closed before the call. That
-  also holds for a second call to `Shutdown`.
 - `Shutdown` lets the messages in progress finish. Before, it canceled the
   context of every session at once, so a handler that obeys its context
   failed, and the client had to send the message again.
@@ -34,12 +31,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `smtptest.Server.Close` follows `Shutdown`. It no longer waits five seconds
   for an idle client, and the `Err` of such a session is now nil. A handler
   or a fault with a `Delay` now runs for up to five seconds after the call.
+- `Server.MaxConnections` counts the connections of all listeners of a server
+  together. Before, each `Serve` call had the whole limit for itself. A server
+  with one listener sees no change.
+- `Shutdown` gives no error for a listener that closed before the call. That
+  also holds for a second call to `Shutdown`.
 
 ### Fixed
 
-- A `Serve` call that starts while `Shutdown` runs now always returns
-  `ErrServerClosed`. Before, it could miss the shutdown and keep its listener
-  open until the next connection.
 - A `CheckHelo` hook gets the `HeloName` and the `Protocol` of the greeting on
   its `Peer`. Before, both were empty at the first greeting, and a later
   greeting gave the values of the one before it.
@@ -47,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     it refused no client. It now refuses a client if the SPF record of its HELO
     name does not permit the address. It also refuses one if that SPF record
     has an error.
+- A `Serve` call that starts while `Shutdown` runs now always returns
+  `ErrServerClosed`. Before, it could miss the shutdown and keep its listener
+  open until the next connection.
 
 ## [2.11.0] - 2026-12-26
 
@@ -1231,7 +1233,8 @@ walkthrough.
 - `Peer.Password` — the password is still passed to the `Authenticate` hook but
   is no longer stored on `Peer`.
 
-[Unreleased]: https://github.com/chrj/smtpd/compare/v2.11.0...main
+[Unreleased]: https://github.com/chrj/smtpd/compare/v2.12.0...main
+[2.12.0]: https://github.com/chrj/smtpd/releases/tag/v2.12.0
 [2.11.0]: https://github.com/chrj/smtpd/releases/tag/v2.11.0
 [2.10.0]: https://github.com/chrj/smtpd/releases/tag/v2.10.0
 [2.9.0]: https://github.com/chrj/smtpd/releases/tag/v2.9.0
