@@ -98,6 +98,32 @@ func LoggerFromContext(ctx context.Context) *slog.Logger {
 	return values.sessionLogger()
 }
 
+// ContextWithLogAttrs returns ctx with attrs on the logger of the session. A
+// hook that returns this context adds them to every later line of the session,
+// also to the lines that the server writes itself:
+//
+//	CheckConnection: func(ctx context.Context, peer smtpd.Peer) (context.Context, error) {
+//	    return smtpd.ContextWithLogAttrs(ctx, slog.String("session", rand.Text())), nil
+//	}
+//
+// The attributes add up, so a hook that runs for every command or message
+// makes the lines longer each time.
+//
+// Call it in a hook. Server.BaseContext and Server.ConnContext run before the
+// session has its logger, and attributes from there are lost.
+func ContextWithLogAttrs(ctx context.Context, attrs ...slog.Attr) context.Context {
+	values := sessionValuesFrom(ctx)
+	values.logger = loggerWithAttrs(values.sessionLogger(), attrs)
+	if values.phased != nil {
+		values.phased = loggerWithAttrs(values.phased, attrs)
+	}
+	return withSessionValues(ctx, values)
+}
+
+func loggerWithAttrs(logger *slog.Logger, attrs []slog.Attr) *slog.Logger {
+	return slog.New(logger.Handler().WithAttrs(attrs))
+}
+
 func contextWithLogger(ctx context.Context, logger *slog.Logger) context.Context {
 	values := sessionValuesFrom(ctx)
 	values.logger = logger

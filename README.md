@@ -176,7 +176,9 @@ Each accepted connection gets its own `context.Context`, derived from
 
 * is cancelled when the connection closes, or when `Shutdown` reaches its
   deadline
-* carries a per-connection `*slog.Logger` retrievable with `LoggerFromContext`
+* carries a per-connection `*slog.Logger` retrievable with `LoggerFromContext`.
+  A hook adds attributes to it with `ContextWithLogAttrs`, such as the ID of the
+  session, and every later line of the session has them
 * carries the current MAIL FROM via `SenderFromContext` (useful inside
   `CheckRecipient`, e.g. for greylisting)
 * carries the parameters of that MAIL FROM via `MailParamsFromContext`: `BODY`,
@@ -191,6 +193,21 @@ At the `DEBUG` level the server writes each command it receives and each reply
 it sends. It does not write the message itself, or a line whose verb it does
 not know. The credentials of an `AUTH` command do not go to the log: the
 server keeps the verb and the mechanism, and replaces the rest.
+
+### The address of the client
+
+`Peer.IP` gives the address as a `netip.Addr`. It gives an IPv4 address in its
+IPv4 form, so a `netip.Prefix` matches it:
+
+```go
+ip, ok := peer.IP()
+if ok && netip.MustParsePrefix("192.0.2.0/24").Contains(ip) {
+    return ctx, nil
+}
+```
+
+`ok` is false for a client without an IP address, such as that of a unix
+socket.
 
 ### Trace
 
@@ -1303,6 +1320,24 @@ Notes:
   commands on the connection. A handler that still runs when a `BDAT`
   transfer ends before the last chunk is the one exception: see
   [CHUNKING and BDAT](#chunking-and-bdat).
+
+A handler or a `CheckRecipient` hook that talks to another server can pass the
+answer of that server on. `ErrorFromReply` makes an `smtpd.Error` from the
+`*textproto.Error` of `net/smtp`:
+
+```go
+if err := client.Rcpt(addr); err != nil {
+    var reply *textproto.Error
+    if errors.As(err, &reply) {
+        return ctx, smtpd.ErrorFromReply(reply)
+    }
+    return ctx, err
+}
+```
+
+A `421` from that server becomes a `451`, because the session of your client
+goes on. Do not pass on the reply to an `AUTH` command. It is about the
+credentials of your relay.
 
 Enhanced status codes
 ---------------------
