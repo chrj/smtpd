@@ -967,11 +967,13 @@ func (srv *Server) Serve(l net.Listener) error {
 	if !srv.trackListener(&l) {
 		return ErrServerClosed
 	}
-	defer srv.untrackListener(&l)
 
 	// The listener closes also when the configuration is refused, so that
 	// ListenAndServe does not keep the port that it bound.
+	//
+	// The untrack runs first, so that Shutdown does not close l once more.
 	defer func() { _ = l.Close() }()
+	defer srv.untrackListener(&l)
 
 	if err := srv.configureDefaults(); err != nil {
 		return err

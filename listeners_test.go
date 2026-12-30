@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -161,5 +162,45 @@ func TestServeGoesOnAfterAnotherListenerStops(t *testing.T) {
 				t.Errorf("Serve() on the other listener = %v, want %v", err, smtpd.ErrServerClosed)
 			}
 		})
+	}
+}
+
+// closeHookListener calls afterClose once, right after its first Close.
+type closeHookListener struct {
+	net.Listener
+	afterClose func()
+	called     atomic.Bool
+}
+
+func (l *closeHookListener) Close() error {
+	err := l.Listener.Close()
+	if l.called.CompareAndSwap(false, true) {
+		l.afterClose()
+	}
+	return err
+}
+
+// TestShutdownWhileServeClosesItsListener calls Shutdown at the moment that a
+// Serve call with a refused configuration closed its listener. Shutdown must
+// not close that listener again and report the error of it.
+func TestShutdownWhileServeClosesItsListener(t *testing.T) {
+	t.Parallel()
+
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+
+	server := &smtpd.Server{Logger: testLogger(t), MaxMessageSize: -1}
+	shutdownErr := errors.New("Shutdown did not run")
+	l := &closeHookListener{Listener: inner, afterClose: func() {
+		shutdownErr = server.Shutdown(context.Background())
+	}}
+
+	if err := server.Serve(l); err == nil {
+		t.Error("Serve() = nil, want the error of the configuration")
+	}
+	if shutdownErr != nil {
+		t.Errorf("Shutdown() = %v, want nil", shutdownErr)
 	}
 }
