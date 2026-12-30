@@ -12,9 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The log line `tls handshake failed` has a `remedy` when a client closes a TLS
   1.3 handshake after `STARTTLS` and the server sends session tickets. It names
   `SessionTicketsDisabled`.
+- `smtpd.ErrTooManyConnections`: the `Disconnect` hooks get it for a connection
+  over `Server.MaxConnections`.
 
 ### Changed
 
+- The error of the `Disconnect` hooks is not nil for a connection over
+  `Server.MaxConnections`. Before, such a connection looked like a clean end.
 - The documentation of `Server.TLSConfig` tells a server that takes mail from
   the internet to set `SessionTicketsDisabled`. With the tickets of
   `crypto/tls`, the mail servers of Microsoft can close the TLS handshake and

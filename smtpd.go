@@ -22,6 +22,11 @@ import (
 // ErrServerClosed is returned by Serve/ListenAndServe after Shutdown.
 var ErrServerClosed = errors.New("smtpd: server closed")
 
+// ErrTooManyConnections is the error that the Disconnect hooks get for a
+// connection over Server.MaxConnections. No other hook ran for that
+// connection, except Trace.
+var ErrTooManyConnections = errors.New("smtpd: too many connections")
+
 // Protocol identifies the variant that the greeting of the client selected:
 // SMTP after HELO, ESMTP after EHLO, LMTP after LHLO. Read it from
 // Peer.Protocol in phase hooks and handlers.
@@ -281,7 +286,8 @@ type Middleware struct {
 	// when the session ended cleanly (QUIT, or the 421 of a Shutdown) and
 	// non-nil when a TLS handshake, a read, or a DATA read error terminated
 	// it. A session that Shutdown closes at its deadline ends with such an
-	// error.
+	// error. A connection over Server.MaxConnections ends with
+	// ErrTooManyConnections.
 	// Middleware-level rejections (CheckConnection, CheckSender, etc.) are
 	// reported as clean ends - they already produced an SMTP reply.
 	Disconnect func(ctx context.Context, peer Peer, err error)

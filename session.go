@@ -444,6 +444,7 @@ func (s *session) serve(ctx context.Context) {
 // of them wait. Each client that sends nothing keeps a goroutine and a file
 // descriptor for that time, and each handshake costs the server a signature.
 func (s *session) reject(ctx context.Context) context.Context {
+	s.setErr(ErrTooManyConnections)
 	if !s.tls {
 		ctx = s.replyEnhanced(ctx, 421, EnhancedCode{4, 3, 2}, "Too busy. Try again later.")
 	}

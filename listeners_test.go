@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/chrj/smtpd/v2"
+	"github.com/chrj/smtpd/v2/smtptest"
 )
 
 // serveTwo runs server on two listeners at the same time. Each channel gives
@@ -202,5 +203,51 @@ func TestShutdownWhileServeClosesItsListener(t *testing.T) {
 	}
 	if shutdownErr != nil {
 		t.Errorf("Shutdown() = %v, want nil", shutdownErr)
+	}
+}
+
+// TestConnectionOverTheLimitReachesDisconnect verifies that the Disconnect
+// hooks can tell a connection over MaxConnections from a clean end.
+func TestConnectionOverTheLimitReachesDisconnect(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		run  func(*testing.T, *smtpd.Server, ...smtpd.Middleware) *smtptest.Server
+	}{
+		{name: "plain", run: runserver},
+		{name: "implicit TLS", run: runImplicitTLSServer},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var connections atomic.Int32
+			ts := tc.run(t, &smtpd.Server{MaxConnections: 1, Logger: testLogger(t)}, countConnections(&connections))
+
+			first := ts.Dial()
+			_ = dialIdle(t, ts.Addr)
+
+			if err := sessionErr(t, ts); !errors.Is(err, smtpd.ErrTooManyConnections) {
+				t.Errorf("Disconnect got %v, want %v", err, smtpd.ErrTooManyConnections)
+			}
+			if got := connections.Load(); got != 1 {
+				t.Errorf("CheckConnection ran %d times, want 1", got)
+			}
+
+			if err := first.Quit(); err != nil {
+				t.Fatalf("Quit on the first session: %v", err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			sessions, err := ts.WaitSessions(ctx, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := sessions[1].Err; err != nil {
+				t.Errorf("Disconnect of the first session got %v, want no error", err)
+			}
+		})
 	}
 }
