@@ -343,11 +343,6 @@ func (s *Server) Close() {
 		panic(fmt.Sprintf("smtptest: stop the server on %s: %v", s.Addr, err))
 	}
 
-	// Serve leaves the listener open when Shutdown reached the server first,
-	// because it stops before it registers the close. Close the listener
-	// here so that the port is free for the next server.
-	_ = s.Listener.Close()
-
 	// Serve reports every fault of the accept loop here. A test that ignores
 	// it sees an empty Recorder and no reason for it.
 	if err := <-serveErr; err != nil && !errors.Is(err, smtpd.ErrServerClosed) {
