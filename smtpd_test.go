@@ -1020,9 +1020,12 @@ func TestShutdown(t *testing.T) {
 	if err := c.Hello("localhost"); err != nil {
 		t.Fatalf("HELO failed: %v", err)
 	}
+	if err := c.Mail("sender@example.org"); err != nil {
+		t.Fatalf("MAIL failed: %v", err)
+	}
 
-	// While the client connection is open, shut down the server in a
-	// goroutine - Shutdown blocks until active sessions drain.
+	// While the client has a transaction open, shut down the server in a
+	// goroutine - Shutdown blocks until that transaction ends.
 	shutres := make(chan error)
 	go func() {
 		t.Log("Calling Shutdown")
@@ -1041,7 +1044,7 @@ func TestShutdown(t *testing.T) {
 		t.Fatalf("Dial did not return net.OpError as expected: %v (%T)", err, err)
 	}
 
-	// Shutdown should not have returned yet due to open client conn
+	// Shutdown should not have returned yet due to the open transaction
 	select {
 	case shuterr := <-shutres:
 		t.Fatalf("Shutdown returned early w/ error: %v", shuterr)

@@ -274,7 +274,11 @@ func TestShutdownClosesAnUpgradedSession(t *testing.T) {
 		t.Fatalf("EHLO after TLS = %q, want 250", reply)
 	}
 
-	// The client holds the session open, so Shutdown runs to its deadline and
+	if reply := c.send("MAIL FROM:<sender@example.org>"); !strings.HasPrefix(reply, "250") {
+		t.Fatalf("MAIL FROM = %q, want 250", reply)
+	}
+
+	// The client holds the transaction open, so Shutdown runs to its deadline and
 	// closes the connection there.
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()

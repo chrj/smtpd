@@ -278,8 +278,10 @@ type Middleware struct {
 
 	// Disconnect runs exactly once per session, after the final reply is
 	// flushed and before the underlying connection is closed. err is nil
-	// when the session ended cleanly (QUIT or server shutdown) and non-nil
-	// when a TLS handshake, a read, or a DATA read error terminated it.
+	// when the session ended cleanly (QUIT, or the 421 of a Shutdown) and
+	// non-nil when a TLS handshake, a read, or a DATA read error terminated
+	// it. A session that Shutdown closes at its deadline ends with such an
+	// error.
 	// Middleware-level rejections (CheckConnection, CheckSender, etc.) are
 	// reported as clean ends - they already produced an SMTP reply.
 	Disconnect func(ctx context.Context, peer Peer, err error)
@@ -289,7 +291,7 @@ type Middleware struct {
 // value, register middleware with Use, then call ListenAndServe or Serve.
 // All configuration fields must be set before Serve is called; the server
 // reads them under no lock once the accept loop starts. Shutdown stops a
-// running server and waits for in-flight sessions to drain.
+// running server and lets the messages in progress finish.
 type Server struct {
 	// Identity
 	Hostname       string // default: "localhost.localdomain"
@@ -1002,11 +1004,20 @@ func (srv *Server) Serve(l net.Listener) error {
 	}
 }
 
-// Shutdown stops accepting new connections and waits for in-flight sessions
-// to finish. Each session's ctx is cancelled so ctx-aware handler work
-// unwinds immediately; if ctx is cancelled before sessions exit on their
-// own, Shutdown force-closes every live connection so blocked reads/writes
-// return and returns ctx.Err(). Calling Shutdown more than once is safe.
+// Shutdown stops accepting new connections and waits for the live sessions to
+// end.
+//
+// A session outside a mail transaction gets a 421 reply and ends at once. A
+// client that sent MAIL FROM can complete its message, and the session ends
+// after the reply to it. The hooks and the handlers that run keep a live
+// context until then.
+//
+// If ctx ends first, Shutdown cancels the context of every session that is
+// left and closes its connection. It waits until the handlers returned, and it
+// then returns ctx.Err(). Give ctx a deadline: a client can hold a transaction
+// open for as long as it sends commands in time.
+//
+// Calling Shutdown more than once is safe.
 func (srv *Server) Shutdown(ctx context.Context) error {
 	srv.inShutdown.Store(true)
 
@@ -1015,11 +1026,8 @@ func (srv *Server) Shutdown(ctx context.Context) error {
 	if srv.listener != nil {
 		lnerr = srv.listener.Close()
 	}
-	// Cancel every live session's ctx so handlers that honor ctx can bail.
-	// We don't close the conns yet - give well-behaved sessions a chance
-	// to finish cleanly, with a 250/QUIT reply.
-	for _, cancel := range srv.active {
-		cancel()
+	for s := range srv.active {
+		s.stop()
 	}
 	srv.mu.Unlock()
 
@@ -1033,12 +1041,14 @@ func (srv *Server) Shutdown(ctx context.Context) error {
 	case <-done:
 		return lnerr
 	case <-ctx.Done():
-		// Deadline hit - force-close remaining conns so blocked network
-		// I/O returns and sessions exit. Closing the connection of the
+		// Deadline hit - cancel the contexts, so that handlers that honor
+		// them return, and close the connections, so that blocked network
+		// I/O returns as well. Closing the connection of the
 		// listener ends a session that upgraded to TLS as well, because the
 		// TLS connection reads and writes through this one.
 		srv.mu.Lock()
-		for s := range srv.active {
+		for s, cancel := range srv.active {
+			cancel()
 			_ = s.rawConn.Close()
 		}
 		srv.mu.Unlock()

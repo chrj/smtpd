@@ -22,7 +22,7 @@ func (s *session) handleSTARTTLS(ctx context.Context, cmd *command) context.Cont
 	tlsConn := tls.Server(s.conn, s.server.TLSConfig)
 	ctx = s.reply(ctx, 220, "Go ahead")
 
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
+	if err := s.runHandshake(ctx, tlsConn); err != nil {
 		logger.ErrorContext(ctx, "tls handshake failed", slog.Any("err", err))
 		s.setErr(err)
 		// Best-effort 550 over the still-plain conn in case the client

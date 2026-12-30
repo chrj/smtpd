@@ -53,7 +53,7 @@ Features
 * Streaming `Envelope.Data` as `io.ReadCloser` - no forced buffering
 * `context.Context` threaded through every hook and handler
 * Structured logging via `*slog.Logger`
-* Context-aware `Shutdown(ctx)` that drains in-flight sessions
+* Graceful `Shutdown(ctx)` that lets the messages in progress finish
 * Ready-made middleware in `github.com/chrj/smtpd/v2/middleware`: SPF, RBL,
   greylisting, per-IP rate limiting, per-IP limiting of failed authentication,
   `RequireAuth`, `RequireTLS`
@@ -174,7 +174,8 @@ a fault.
 Each accepted connection gets its own `context.Context`, derived from
 `Server.BaseContext` / `Server.ConnContext`. It:
 
-* is cancelled when the connection closes or `Shutdown` is called
+* is cancelled when the connection closes, or when `Shutdown` reaches its
+  deadline
 * carries a per-connection `*slog.Logger` retrievable with `LoggerFromContext`
 * carries the current MAIL FROM via `SenderFromContext` (useful inside
   `CheckRecipient`, e.g. for greylisting)
@@ -405,9 +406,10 @@ reads the commands that carry the chunks.
 `VRFY` stands outside the transaction. RFC 5321 section 4.1.4 lets a client
 send it at any time, and it changes nothing that the transaction holds.
 
-`Disconnect` always runs exactly once per session. `err` is nil on clean
-shutdown (QUIT or server `Shutdown`); non-nil if a TLS/read/DATA error
-terminated the session, or a `PanicError` if a hook panicked.
+`Disconnect` always runs exactly once per session. `err` is nil on a clean
+end (QUIT, or the 421 of a `Shutdown`); non-nil if a TLS/read/DATA error
+terminated the session, or a `PanicError` if a hook panicked. A session that
+`Shutdown` closes at its deadline ends with such an error.
 
 `Quit` runs when the client sends `QUIT`, before the `221` reply. The session
 ends after `QUIT`, whatever the hook returns, and a session that ends without
@@ -415,6 +417,39 @@ ends after `QUIT`, whatever the hook returns, and a session that ends without
 error of any other hook replaces its reply. RFC 5321 asks for the `221`, so
 such a hook stands for a server that breaks the rule, such as in a test of a
 client.
+
+### Shutdown
+
+`Shutdown` closes the listener and lets the messages in progress finish. Give
+it a context with a deadline:
+
+```go
+ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+defer cancel()
+if err := srv.Shutdown(ctx); err != nil {
+    log.Printf("shutdown: %v", err)
+}
+```
+
+What happens to a session depends on what it does at that moment:
+
+| Session | At `Shutdown` |
+| --- | --- |
+| Waits between two messages | It gets a `421` reply and ends at once. |
+| Waits for a TLS handshake or a PROXY header | It ends at once, because no message is on its way. |
+| Is inside a transaction, from `MAIL FROM` on | The client can complete the message and gets the reply to it. The session then ends with a `421`. |
+
+```
+S: 421 4.3.2 Shutting down, closing the connection
+```
+
+The context of a session stays live, so a handler that delivers a message can
+complete the delivery. At the deadline, `Shutdown` cancels the contexts,
+closes the connections that are left, waits for the handlers, and returns the
+error of its context.
+
+Without a deadline, a client that keeps a transaction open can hold
+`Shutdown` for a long time.
 
 ### STARTTLS
 
@@ -1509,8 +1544,9 @@ such as after the client closed its connection.
 
 `Err` is nil when the session ended between two commands. The server reads a
 close there as a clean end, so `Err` does not tell whether the client sent
-QUIT. A session that a client left open ends only at `Close`, and its `Err`
-then wraps `net.ErrClosed`.
+QUIT. A session that a client left open ends only at `Close`. Between two
+messages it gets a `421` reply, and its `Err` is nil. Inside a transaction,
+its `Err` wraps `net.ErrClosed`.
 
 `Transcript` holds each command of the client and each reply line of the
 server, in order, as `smtpd.Middleware.Trace` gives them. `Commands` gives
@@ -1665,8 +1701,8 @@ fault stops: another fault at the same phase can still apply. A `Reply` that is 
 `smtpd.Error` gets `451 4.3.0`. The faults of one phase apply in the order of
 the arguments.
 
-A delay ends when the session ends, so `Close` does not wait for it. On a pipe
-server inside a `testing/synctest` bubble, a delay takes no real time, so a
+A delay ends when the session ends, so `Close` waits five seconds for it at
+most. On a pipe server inside a `testing/synctest` bubble, a delay takes no real time, so a
 test of the timeouts of a client is fast. `Dial` waits 10 seconds for the
 greeting, so a client with a longer delay at `AtConnect` opens its connection
 with `DialContext`.
@@ -1710,9 +1746,10 @@ with a bad configuration reads that reason instead of a dial error.
 unstarted server and drives the connection to `Addr` itself, because
 `net/smtp` sends `EHLO`.
 
-`Close` waits five seconds for the sessions that are still open, then closes
-their connections and writes one line to stderr. A test that ends with a
-connection open is the usual cause, so `Close` does not fail for it.
+`Close` ends a session between two messages at once. It waits five seconds for
+a message in progress, then closes the connection and writes one line to
+stderr. A test that ends with a transaction open is the usual cause, so
+`Close` does not fail for it.
 
 ### Send and Cmd
 

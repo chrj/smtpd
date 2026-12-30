@@ -43,8 +43,24 @@ func (s *session) handlePROXY(ctx context.Context, _ *command) context.Context {
 // anything else, so it arrives at the speed of the connection and not at the
 // speed of a client.
 func (s *session) readProxyHeader(ctx context.Context) (context.Context, error) {
+	// The deadline comes before startWait. After it, this deadline could take
+	// the place of the one that interruptRead sets.
 	_ = s.conn.SetReadDeadline(time.Now().Add(s.server.ReadTimeout))
 
+	if !s.startWait(s.interruptRead) {
+		return ctx, ErrServerClosed
+	}
+
+	ctx, err := s.scanProxyHeader(ctx)
+	if s.endWait() && isTimeout(err) {
+		return ctx, ErrServerClosed
+	}
+	return ctx, err
+}
+
+// scanProxyHeader reads a header of either version, under the deadline that
+// readProxyHeader set.
+func (s *session) scanProxyHeader(ctx context.Context) (context.Context, error) {
 	first, err := s.reader.Peek(1)
 	if err != nil {
 		return ctx, err

@@ -91,7 +91,8 @@ type Fault struct {
 	Addr string
 
 	// Delay is the time that the server waits before it replies. The wait
-	// ends early when the session ends. On a pipe server inside a
+	// ends early when the session ends, and Server.Close ends a session
+	// that waits after five seconds. On a pipe server inside a
 	// testing/synctest bubble, it is time of the fake clock.
 	Delay time.Duration
 

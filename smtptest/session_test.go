@@ -188,31 +188,63 @@ func TestServerSessionsCountConnections(t *testing.T) {
 }
 
 // TestServerSessionsOpenUntilClose covers a client that leaves its connection
-// open. The session is not in the list until Close ends it, and its error
-// then shows that Close closed the connection.
+// open. The session is not in the list until Close ends it. Close ends a
+// session between two messages with a 421, and it closes the connection of a
+// session inside a transaction after its timeout.
 func TestServerSessionsOpenUntilClose(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		srv := smtptest.NewPipeServer(nil)
+	tests := []struct {
+		name      string
+		mail      bool
+		wantErr   error
+		wantReply string
+	}{
+		{
+			name:      "between two messages",
+			wantReply: "421 4.3.2 Shutting down, closing the connection",
+		},
+		{
+			name:      "inside a transaction",
+			mail:      true,
+			wantErr:   net.ErrClosed,
+			wantReply: "250 2.1.0 Go ahead",
+		},
+	}
 
-		c := srv.Dial()
-		defer func() { _ = c.Close() }()
-		hello(t, c.Hello)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := smtptest.NewPipeServer(nil)
 
-		synctest.Wait()
-		if got := len(srv.Sessions()); got != 0 {
-			t.Fatalf("sessions while the connection is open: got %d, want 0", got)
-		}
+				c := srv.Dial()
+				defer func() { _ = c.Close() }()
+				hello(t, c.Hello)
+				if tc.mail {
+					if err := c.Mail("sender@example.org"); err != nil {
+						t.Fatalf("MAIL FROM: %v", err)
+					}
+				}
 
-		srv.Close()
+				synctest.Wait()
+				if got := len(srv.Sessions()); got != 0 {
+					t.Fatalf("sessions while the connection is open: got %d, want 0", got)
+				}
 
-		sessions := srv.Sessions()
-		if len(sessions) != 1 {
-			t.Fatalf("sessions after Close: got %d, want 1", len(sessions))
-		}
-		if !errors.Is(sessions[0].Err, net.ErrClosed) {
-			t.Errorf("Err after Close: got %v, want an error that wraps %v", sessions[0].Err, net.ErrClosed)
-		}
-	})
+				srv.Close()
+
+				sessions := srv.Sessions()
+				if len(sessions) != 1 {
+					t.Fatalf("sessions after Close: got %d, want 1", len(sessions))
+				}
+				if !errors.Is(sessions[0].Err, tc.wantErr) {
+					t.Errorf("Err after Close: got %v, want %v", sessions[0].Err, tc.wantErr)
+				}
+				replies := sessions[0].Replies()
+				if got := replies[len(replies)-1]; got != tc.wantReply {
+					t.Errorf("last reply: got %q, want %q", got, tc.wantReply)
+				}
+			})
+		})
+	}
 }
 
 // TestServerWaitSessionsContextEnds covers a wait for a session that does

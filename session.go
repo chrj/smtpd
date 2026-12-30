@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"runtime/debug"
+	"sync"
 	"time"
 )
 
@@ -98,6 +99,64 @@ type session struct {
 	// message arrived. Middleware-level rejection errors are not recorded here;
 	// they already produced an SMTP reply. Surfaced to Disconnect hooks.
 	closeErr error
+
+	// waitMu guards stopping and interrupt, which Shutdown reaches from the
+	// goroutine of its caller. The session alone uses every other field.
+	waitMu sync.Mutex
+
+	// stopping says that Shutdown runs, so the session takes no new message.
+	stopping bool
+
+	// interrupt ends the wait that the session is in. It is nil while the
+	// session does work that Shutdown lets finish.
+	interrupt func()
+}
+
+// stop tells the session that the server shuts down. It ends a wait for the
+// client between two messages. Any other work goes on, and the session ends
+// before its next such wait.
+func (s *session) stop() {
+	s.waitMu.Lock()
+	defer s.waitMu.Unlock()
+	s.stopping = true
+	if s.interrupt != nil {
+		s.interrupt()
+	}
+}
+
+// startWait marks the start of a wait that Shutdown ends through interrupt.
+// It reports whether the session can wait, which it cannot when the server
+// shuts down already. The caller calls endWait after the wait.
+func (s *session) startWait(interrupt func()) bool {
+	s.waitMu.Lock()
+	defer s.waitMu.Unlock()
+	if s.stopping {
+		return false
+	}
+	s.interrupt = interrupt
+	return true
+}
+
+// endWait marks the end of the wait that startWait began, and reports whether
+// the server shuts down.
+func (s *session) endWait() bool {
+	s.waitMu.Lock()
+	defer s.waitMu.Unlock()
+	s.interrupt = nil
+	return s.stopping
+}
+
+// interruptRead ends a read of the connection that waits, with a timeout. It
+// sets the deadline on rawConn, because STARTTLS writes to conn. The next
+// reply sets a new deadline, so a command that arrived first still runs.
+func (s *session) interruptRead() {
+	_ = s.rawConn.SetReadDeadline(time.Unix(1, 0))
+}
+
+// isTimeout reports whether err comes from a deadline of the connection.
+func isTimeout(err error) bool {
+	ne, ok := errors.AsType[net.Error](err)
+	return ok && ne.Timeout()
 }
 
 func (s *session) setErr(err error) {
@@ -140,8 +199,8 @@ func (srv *Server) newSession(ctx context.Context, c net.Conn) (context.Context,
 // client that sends one octet at a time therefore gets no more time than a
 // client that sends nothing.
 //
-// The context ends the handshake as well. Shutdown cancels the context, and
-// the handshake then closes the connection and returns.
+// Shutdown ends the handshake as well, because no message can be on its way
+// before it. The handshake then closes the connection and returns.
 func (s *session) handshake(ctx context.Context) error {
 	tlsConn, ok := s.conn.(*tls.Conn)
 	if !ok {
@@ -150,7 +209,7 @@ func (s *session) handshake(ctx context.Context) error {
 
 	_ = s.conn.SetDeadline(time.Now().Add(s.server.ReadTimeout))
 
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
+	if err := s.runHandshake(ctx, tlsConn); err != nil {
 		return err
 	}
 
@@ -164,6 +223,20 @@ func (s *session) handshake(ctx context.Context) error {
 	return nil
 }
 
+// runHandshake runs the TLS handshake of conn, and ends it when the server
+// shuts down.
+func (s *session) runHandshake(ctx context.Context, conn *tls.Conn) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	if !s.startWait(cancel) {
+		cancel()
+	}
+	defer s.endWait()
+
+	return conn.HandshakeContext(ctx)
+}
+
 // maxLineLength bounds one line from the client. RFC 5321 section 4.5.3.1
 // gives 512 octets for a command line and 1000 for a line of a message, and
 // the bound here is far above both, so that a long AUTH line or a long
@@ -174,7 +247,32 @@ func (s *session) handshake(ctx context.Context) error {
 // server hold the memory of a line without end.
 const maxLineLength = 64 * 1024
 
-// readLine reads one line from the client. It gives the line without the
+// readLine reads one line from the client, as scanLine does.
+//
+// Outside a mail transaction, Shutdown ends the wait for the line, and
+// readLine then gives ErrServerClosed. A client that began a transaction can
+// send the rest of it, so the wait inside one goes on.
+func (s *session) readLine() (string, error) {
+	if s.envelope != nil || s.readErr != nil {
+		return s.scanLine()
+	}
+
+	// A command that already stands in the reader does not run either: it can
+	// begin a new message.
+	if !s.startWait(s.interruptRead) {
+		s.readErr = ErrServerClosed
+		return "", s.readErr
+	}
+
+	line, err := s.scanLine()
+	if s.endWait() && isTimeout(err) {
+		s.readErr = ErrServerClosed
+		return "", s.readErr
+	}
+	return line, err
+}
+
+// scanLine reads one line from the client. It gives the line without the
 // line break at the end, in the way that bufio.ScanLines does: a "\n" ends
 // the line, and a "\r" before it belongs to the break.
 //
@@ -189,7 +287,7 @@ const maxLineLength = 64 * 1024
 // a scanner reads ahead. The octets of a BDAT chunk follow the command line
 // on the same stream, and a scanner takes them into a buffer of its own,
 // where nothing can read them again.
-func (s *session) readLine() (string, error) {
+func (s *session) scanLine() (string, error) {
 	if s.readErr != nil {
 		return "", s.readErr
 	}
@@ -264,6 +362,10 @@ func (s *session) serve(ctx context.Context) {
 		// hook runs with the address of the proxy.
 		var err error
 		ctx, err = s.readProxyHeader(ctx)
+		if errors.Is(err, ErrServerClosed) {
+			// The address of the client is not known, so nobody gets a reply.
+			return
+		}
 		if err != nil {
 			if proxyErr, ok := errors.AsType[ProxyError](err); ok {
 				logger.ErrorContext(ctx, "refused a PROXY header",
@@ -286,6 +388,11 @@ func (s *session) serve(ctx context.Context) {
 			// close from a handler, reads from a closed connection here.
 			// That error is not the one that ended the session.
 			if s.closed || errors.Is(err, io.EOF) {
+				return
+			}
+
+			if errors.Is(err, ErrServerClosed) {
+				ctx = s.replyEnhanced(ctx, 421, EnhancedCode{4, 3, 2}, "Shutting down, closing the connection")
 				return
 			}
 

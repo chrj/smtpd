@@ -15,14 +15,15 @@ type Session struct {
 	Peer smtpd.Peer
 
 	// Err is nil when the session ended between two commands: the client
-	// sent QUIT, or it closed the connection. The server reads a close
-	// between two commands as a clean end, so Err does not tell whether the
-	// client sent QUIT.
+	// sent QUIT, it closed the connection, or Close ended the session with a
+	// 421 reply between two messages. The server reads a close between two
+	// commands as a clean end, so Err does not tell whether the client sent
+	// QUIT.
 	//
 	// Otherwise Err holds the cause, such as a read that timed out, a TLS
 	// handshake that failed, or a connection that broke during a message.
 	// Close closes the connections that are still open after it waited for
-	// them, so the session of a client that left its connection open has an
+	// them, so the session of a client that left a transaction open has an
 	// Err that wraps net.ErrClosed.
 	Err error
 
