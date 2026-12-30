@@ -411,6 +411,10 @@ end (QUIT, or the 421 of a `Shutdown`); non-nil if a TLS/read/DATA error
 terminated the session, or a `PanicError` if a hook panicked. A session that
 `Shutdown` closes at its deadline ends with such an error.
 
+A connection over `Server.MaxConnections` ends with
+`smtpd.ErrTooManyConnections`. The hooks that check the client did not run for
+it, so a `Disconnect` hook finds none of their values on the context.
+
 `Quit` runs when the client sends `QUIT`, before the `221` reply. The session
 ends after `QUIT`, whatever the hook returns, and a session that ends without
 `QUIT` runs no `Quit` hook. An error from the hook replaces the `221`, as the
