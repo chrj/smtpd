@@ -420,7 +420,7 @@ client.
 
 ### Shutdown
 
-`Shutdown` closes the listener and lets the messages in progress finish. Give
+`Shutdown` closes every listener and lets the messages in progress finish. Give
 it a context with a deadline:
 
 ```go
@@ -1185,6 +1185,38 @@ they behave differently:
 | --- | --- |
 | `BaseContext` | `Serve` returns a `PanicError`. The hook runs once, before the accept loop, so the server never starts. |
 | `ConnContext` | The server writes the panic to the log, drops that connection, and keeps accepting. |
+
+### More than one listener
+
+Call `Serve` once for each listener, each call on a goroutine of its own. This
+server takes mail on port 25, and on port 465 behind TLS:
+
+```go
+plain, err := net.Listen("tcp", ":25")
+if err != nil {
+    log.Fatal(err)
+}
+implicit, err := tls.Listen("tcp", ":465", tlsConfig)
+if err != nil {
+    log.Fatal(err)
+}
+
+errs := make(chan error, 2)
+go func() { errs <- srv.Serve(plain) }()
+go func() { errs <- srv.Serve(implicit) }()
+
+log.Fatal(<-errs)
+```
+
+The listeners share the configuration of the server and its middleware.
+`Server.MaxConnections` counts the connections of all of them together, and one
+call to `Shutdown` closes all of them.
+
+A `Serve` call that returns an error does not end the others. To stop the
+whole server at that point, call `Shutdown`.
+
+`Server.Addr` gives the address of the last listener that `Serve` got. Read
+the address of each listener from the listener itself.
 
 ### Errors from the listener
 

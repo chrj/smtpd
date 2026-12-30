@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A server can serve more than one listener: call `Serve` once for each one.
+  `Shutdown` now closes all of them. Before, it closed only the last one, and
+  the other `Serve` calls went on.
+
 ### Changed
 
+- `Server.MaxConnections` counts the connections of all listeners of a server
+  together. Before, each `Serve` call had the whole limit for itself. A server
+  with one listener sees no change.
+- `Shutdown` gives no error for a listener that closed before the call. That
+  also holds for a second call to `Shutdown`.
 - `Shutdown` lets the messages in progress finish. Before, it canceled the
   context of every session at once, so a handler that obeys its context
   failed, and the client had to send the message again.
@@ -26,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `Serve` call that starts while `Shutdown` runs now always returns
+  `ErrServerClosed`. Before, it could miss the shutdown and keep its listener
+  open until the next connection.
 - A `CheckHelo` hook gets the `HeloName` and the `Protocol` of the greeting on
   its `Peer`. Before, both were empty at the first greeting, and a later
   greeting gave the values of the one before it.
