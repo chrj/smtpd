@@ -27,15 +27,15 @@ func startShutdown(ctx context.Context, t *testing.T, ts *smtptest.Server) <-cha
 	result := make(chan error, 1)
 	go func() { result <- ts.Config.Shutdown(ctx) }()
 
+	l, ok := ts.Listener.(*net.TCPListener)
+	if !ok {
+		t.Fatalf("the listener is a %T, want a *net.TCPListener", ts.Listener)
+	}
+
+	// SetDeadline fails once the listener closed. A dial would tell the same,
+	// but it adds a session that the hooks of the test see.
 	deadline := time.Now().Add(3 * time.Second)
-	for {
-		// The address is free once the listener closed. A dial would tell the
-		// same, but it adds a session that the hooks of the test see.
-		l, err := net.Listen("tcp", ts.Addr)
-		if err == nil {
-			_ = l.Close()
-			break
-		}
+	for l.SetDeadline(time.Time{}) == nil {
 		if time.Now().After(deadline) {
 			t.Fatal("the listener is still open 3s after the call to Shutdown")
 		}
