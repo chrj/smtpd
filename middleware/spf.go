@@ -18,11 +18,9 @@ import (
 // method through a Check* adapter:
 //
 //	s := middleware.SPF()
-//	srv.Handler = smtpd.Chain(base).
-//	    Use(middleware.CheckHelo(s.HeloCheck)).       // PeerCheck
-//	    Use(middleware.CheckSender(s.SenderCheck)).   // AddrCheck
-//	    Use(middleware.CheckData(s.DataCheck)).       // DataCheck
-//	    Handler()
+//	srv.Use(middleware.CheckHelo(s.HeloCheck))     // PeerCheck
+//	srv.Use(middleware.CheckSender(s.SenderCheck)) // AddrCheck
+//	srv.Use(middleware.CheckData(s.DataCheck))     // DataCheck
 type SPFChecker struct {
 	resolver spf.DNSResolver
 }
