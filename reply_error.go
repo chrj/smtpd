@@ -22,16 +22,17 @@ const maxReplyMessage = 480
 //	}
 //
 // A status code of RFC 3463 at the start of the text goes to Enhanced. The
-// lines of a longer reply become one line, and a text over 480 bytes is cut.
+// lines of a longer reply become one line, and a text over 480 bytes is cut. A
+// reply without a text gets one that says so.
 //
 // A 421 becomes a 451. It ends the session with the next server, and the
-// session of the client goes on. A reply that is no 4yz or 5yz also becomes a
-// 451, with a text of its own.
+// session of the client goes on. A nil reply, and one that is no 4yz or 5yz, also
+// become a 451, with a text of its own.
 //
 // Pass on only the replies to MAIL, RCPT and DATA. A reply to AUTH is about
 // the credentials of the relay, and the client cannot act on it.
 func ErrorFromReply(reply *textproto.Error) Error {
-	if reply.Code < 400 || reply.Code > 599 {
+	if reply == nil || reply.Code < 400 || reply.Code > 599 {
 		return Error{Code: 451, Enhanced: EnhancedCode{4, 3, 0}, Message: "The next server gave an unexpected reply"}
 	}
 
@@ -40,15 +41,22 @@ func ErrorFromReply(reply *textproto.Error) Error {
 		out.Code = 451
 	}
 
-	lines := strings.Split(reply.Msg, "\n")
-	for i, line := range lines {
-		status, text := cutStatusCode(out.Code, line)
+	var parts []string
+	for line := range strings.SplitSeq(reply.Msg, "\n") {
+		status, text := cutStatusCode(out.Code, strings.TrimSpace(line))
 		if !out.Enhanced.valid() {
 			out.Enhanced = status
 		}
-		lines[i] = strings.TrimSpace(text)
+		if text = strings.TrimSpace(text); text != "" {
+			parts = append(parts, text)
+		}
 	}
-	out.Message = cutText(strings.TrimSpace(strings.Join(lines, " ")), maxReplyMessage)
+	if len(parts) == 0 {
+		// RFC 5321 section 4.2 tells a server to send no bare code, and
+		// net/smtp reads a code without a space after it as a broken reply.
+		parts = append(parts, "The next server gave no reason")
+	}
+	out.Message = cutText(strings.Join(parts, " "), maxReplyMessage)
 	return out
 }
 

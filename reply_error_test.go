@@ -35,7 +35,27 @@ func TestErrorFromReply(t *testing.T) {
 		{
 			name: "a status code and no text",
 			code: 550, msg: "5.7.1",
-			want: smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 7, 1}},
+			want: smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 7, 1}, Message: "The next server gave no reason"},
+		},
+		{
+			name: "no text at all",
+			code: 450, msg: "",
+			want: smtpd.Error{Code: 450, Message: "The next server gave no reason"},
+		},
+		{
+			name: "a line with a status code alone between two others",
+			code: 550, msg: "5.7.26 Not authenticated.\n5.7.26\n5.7.26  To learn more, read the guide.",
+			want: smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 7, 26}, Message: "Not authenticated. To learn more, read the guide."},
+		},
+		{
+			name: "spaces before the status code",
+			code: 550, msg: " 5.1.1 No such user\n 5.1.1 Try another",
+			want: smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 1, 1}, Message: "No such user Try another"},
+		},
+		{
+			name: "a carriage return after the status code",
+			code: 550, msg: "5.7.1\r\nRefused",
+			want: smtpd.Error{Code: 550, Enhanced: smtpd.EnhancedCode{5, 7, 1}, Message: "Refused"},
 		},
 		{
 			name: "a status code of another class",
@@ -72,5 +92,14 @@ func TestErrorFromReply(t *testing.T) {
 				t.Errorf("ErrorFromReply(%d %q) = %#v, want %#v", tc.code, tc.msg, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestErrorFromReplyWithoutAReply(t *testing.T) {
+	t.Parallel()
+
+	want := smtpd.Error{Code: 451, Enhanced: smtpd.EnhancedCode{4, 3, 0}, Message: "The next server gave an unexpected reply"}
+	if got := smtpd.ErrorFromReply(nil); got != want {
+		t.Errorf("ErrorFromReply(nil) = %#v, want %#v", got, want)
 	}
 }
