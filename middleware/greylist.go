@@ -19,9 +19,7 @@ import (
 // Wire it into the RCPT TO phase:
 //
 //	g := middleware.Greylist()
-//	srv.Handler = smtpd.Chain(base).
-//	    Use(middleware.CheckRecipient(g.RecipientCheck)).
-//	    Handler()
+//	srv.Use(middleware.CheckRecipient(g.RecipientCheck))
 //
 // The sender is read from context via smtpd.SenderFromContext.
 //

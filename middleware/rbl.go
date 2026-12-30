@@ -24,9 +24,7 @@ type DNSResolver interface {
 // Use ConnectionCheck as a PeerCheck at CheckConnection:
 //
 //	rbl := middleware.RBL([]string{"bl.example.com"})
-//	srv.Handler = smtpd.Chain(base).
-//	    Use(middleware.CheckConnection(rbl.ConnectionCheck)).
-//	    Handler()
+//	srv.Use(middleware.CheckConnection(rbl.ConnectionCheck))
 type RBLChecker struct {
 	lists    []string
 	resolver DNSResolver
