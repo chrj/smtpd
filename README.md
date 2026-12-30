@@ -1355,7 +1355,7 @@ The middleware in `middleware` sets a code for each of its refusals:
 | `RequireAuth` | `530 5.7.0 Authentication required` |
 | `RequireTLS` | `530 5.7.0 Must issue STARTTLS first` |
 | `Greylist` | `450 4.7.1 greylisted, try again later` |
-| `IPAddressRateLimit` | `450 4.7.1 rate-limited, try again later` |
+| `IPAddressRateLimit` | `421 4.7.1 rate-limited, try again later` |
 | `AuthRateLimit` | `454 4.7.0 Too many failed authentication attempts, try again later` |
 | `RBL` | `554 5.7.1 {list message}` |
 | `SPF` (fail) | `550 5.7.23 SPF check failed` |
