@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
+	"io"
 	"log/slog"
 	"time"
 )
@@ -23,7 +25,11 @@ func (s *session) handleSTARTTLS(ctx context.Context, cmd *command) context.Cont
 	ctx = s.reply(ctx, 220, "Go ahead")
 
 	if err := s.runHandshake(ctx, tlsConn); err != nil {
-		logger.ErrorContext(ctx, "tls handshake failed", slog.Any("err", err))
+		attrs := []slog.Attr{slog.Any("err", err)}
+		if remedy := s.server.ticketRemedy(tlsConn, err); remedy != "" {
+			attrs = append(attrs, slog.String("remedy", remedy))
+		}
+		logger.LogAttrs(ctx, slog.LevelError, "tls handshake failed", attrs...)
 		s.setErr(err)
 		// Best-effort 550 over the still-plain conn in case the client
 		// hasn't sent ClientHello yet; then close - continuing from a
@@ -70,4 +76,22 @@ func (s *session) handleSTARTTLS(ctx context.Context, cmd *command) context.Cont
 	// Flush the connection to set new timeout deadlines
 	return s.flush(ctx)
 
+}
+
+// ticketRemedy says what an operator does about a client that closed the
+// connection in the handshake because of a session ticket. It is empty when
+// the ticket cannot be the cause.
+//
+// The version of the connection is known only after the ClientHello, so a
+// client that left before it gets no remedy. GetConfigForClient can give a
+// config of its own for the client, and the server does not see that one.
+func (srv *Server) ticketRemedy(conn *tls.Conn, err error) string {
+	conf := srv.TLSConfig
+	if conf.SessionTicketsDisabled || conf.GetConfigForClient != nil {
+		return ""
+	}
+	if !errors.Is(err, io.EOF) || conn.ConnectionState().Version != tls.VersionTLS13 {
+		return ""
+	}
+	return "if the client is a mail server of Microsoft, set SessionTicketsDisabled on Server.TLSConfig, see https://go.dev/issue/70232"
 }
