@@ -1081,6 +1081,8 @@ func TestShutdown(t *testing.T) {
 	}
 }
 
+// TestServeFailsIfShutdown verifies that a Serve call after Shutdown returns
+// ErrServerClosed and closes its listener, so that the port is free again.
 func TestServeFailsIfShutdown(t *testing.T) {
 	t.Parallel()
 
@@ -1088,7 +1090,15 @@ func TestServeFailsIfShutdown(t *testing.T) {
 	if err := server.Shutdown(context.Background()); err != nil {
 		t.Fatalf("Shutdown() failed: %v", err)
 	}
-	if err := server.Serve(nil); err != smtpd.ErrServerClosed {
-		t.Fatalf("Serve() did not return ErrServerClosed: %v", err)
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+	if err := server.Serve(l); err != smtpd.ErrServerClosed {
+		t.Errorf("Serve() = %v, want %v", err, smtpd.ErrServerClosed)
+	}
+	if err := l.Close(); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("Close() after Serve = %v, want %v", err, net.ErrClosed)
 	}
 }

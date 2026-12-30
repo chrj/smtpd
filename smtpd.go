@@ -950,8 +950,8 @@ func acceptErrorPasses(err error) bool {
 }
 
 // Serve accepts connections on l and handles each in its own goroutine.
-// It returns ErrServerClosed after Shutdown, and then it leaves l open. Every
-// other time that it returns, it closes l, also when it refuses the
+// It returns ErrServerClosed after Shutdown. It closes l whenever it returns,
+// also when Shutdown ran before the call, and when it refuses the
 // configuration of the server.
 //
 // An error from Accept that passes, such as a timeout or the limit of open
@@ -964,15 +964,16 @@ func acceptErrorPasses(err error) bool {
 // MaxConnections, and one call to Shutdown ends all of them. A call that
 // returns another error does not end the others.
 func (srv *Server) Serve(l net.Listener) error {
+	// The listener closes on every return, so that ListenAndServe does not
+	// keep the port that it bound.
+	defer func() { _ = l.Close() }()
+
 	if !srv.trackListener(&l) {
 		return ErrServerClosed
 	}
 
-	// The listener closes also when the configuration is refused, so that
-	// ListenAndServe does not keep the port that it bound.
-	//
-	// The untrack runs first, so that Shutdown does not close l once more.
-	defer func() { _ = l.Close() }()
+	// The untrack runs before the close, so that Shutdown does not close l
+	// once more.
 	defer srv.untrackListener(&l)
 
 	if err := srv.configureDefaults(); err != nil {

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `Serve` closes its listener when `Shutdown` ran before the call. Before, it
+  left that listener open. `ListenAndServe` then kept the port that it bound,
+  and the caller had no way to close it.
+
 ## [2.12.0] - 2026-12-30
 
 ### Added
