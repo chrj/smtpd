@@ -16,6 +16,9 @@ import (
 // unix sockets) are never throttled. Idle limiters are evicted automatically
 // once their bucket would have refilled.
 //
+// A client over the limit gets a 421, which ends its session in every phase.
+// It can connect again later.
+//
 // Typical use:
 //
 //	srv.Handler = smtpd.Chain(base).
@@ -29,7 +32,7 @@ func IPAddressRateLimit(rps float64, burst int) PeerCheck {
 			return nil
 		}
 		if !lims.Allow(limitKey(tcpAddr.IP)) {
-			return smtpd.Error{Code: 450, Enhanced: smtpd.EnhancedCode{4, 7, 1}, Message: "rate-limited, try again later"}
+			return smtpd.Error{Code: 421, Enhanced: smtpd.EnhancedCode{4, 7, 1}, Message: "rate-limited, try again later"}
 		}
 		return nil
 	}

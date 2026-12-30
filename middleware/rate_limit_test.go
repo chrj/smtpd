@@ -21,11 +21,11 @@ func TestIPAddressRateLimit(t *testing.T) {
 
 	err := check(context.Background(), peer)
 	if err == nil {
-		t.Fatal("expected 450 error, got nil")
+		t.Fatal("expected 421 error, got nil")
 	}
 	smtpdErr, ok := err.(smtpd.Error)
-	if !ok || smtpdErr.Code != 450 {
-		t.Fatalf("expected 450 error, got %v", err)
+	if !ok || smtpdErr.Code != 421 {
+		t.Fatalf("expected 421 error, got %v", err)
 	}
 
 	peer2 := smtpd.Peer{Addr: &net.TCPAddr{IP: net.ParseIP("10.0.0.2")}}
@@ -47,7 +47,7 @@ func TestIPAddressRateLimitHoldsAnIPv6Network(t *testing.T) {
 		t.Fatalf("the first address of the network = %v, want no error", err)
 	}
 
-	want := smtpd.Error{Code: 450, Enhanced: smtpd.EnhancedCode{4, 7, 1}, Message: "rate-limited, try again later"}
+	want := smtpd.Error{Code: 421, Enhanced: smtpd.EnhancedCode{4, 7, 1}, Message: "rate-limited, try again later"}
 	if err := check(context.Background(), peer("2001:db8:1:2:ffff:ffff:ffff:ffff")); err != want {
 		t.Fatalf("another address of the same /64 = %v, want %v", err, want)
 	}

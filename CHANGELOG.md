@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the internet to set `SessionTicketsDisabled`. With the tickets of
   `crypto/tls`, the mail servers of Microsoft can close the TLS handshake and
   send the mail without encryption.
+- `middleware.IPAddressRateLimit` answers `421` and not `450`. RFC 5321 gives
+  `421` for a server that closes the connection. The session now also ends when
+  the check runs after the connect phase, such as in `middleware.CheckHelo`.
 
 ## [2.12.1] - 2026-12-30
 
