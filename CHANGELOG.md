@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The documentation of `Server.TLSConfig` tells a server that takes mail from
+  the internet to set `SessionTicketsDisabled`. With the tickets of
+  `crypto/tls`, the mail servers of Microsoft can close the TLS handshake and
+  send the mail without encryption.
+
 ## [2.12.1] - 2026-12-30
 
 ### Fixed

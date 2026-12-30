@@ -471,6 +471,24 @@ Commands that arrive in the same write as `STARTTLS` never run. The session
 builds a new reader on the TLS connection, so the bytes that were read into
 the buffer with `STARTTLS` are dropped.
 
+If the server takes mail from the internet, turn off the TLS session tickets:
+
+```go
+srv.TLSConfig = &tls.Config{
+    Certificates:           []tls.Certificate{cert},
+    SessionTicketsDisabled: true,
+}
+```
+
+In TLS 1.3, `crypto/tls` sends a session ticket before the client finished the
+handshake. The mail servers of Microsoft, such as those of Outlook.com, can
+then close the connection. They send the mail again without encryption, and a
+server with `RequireTLS` refuses it. The log shows `tls handshake failed` with
+the error `EOF`. The Go issue is [70232](https://go.dev/issue/70232). Without
+tickets, a client that comes back does the full handshake again.
+
+The server does not change `TLSConfig`, so this setting stays with the caller.
+
 ### Implicit TLS
 
 `Serve` takes a TLS listener, such as the one from `tls.Listen`. The TLS

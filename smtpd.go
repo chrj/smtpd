@@ -468,7 +468,13 @@ type Server struct {
 	// converts the message before it sends it.
 	DisableBinaryMIME bool
 
-	// TLS
+	// TLSConfig turns on STARTTLS. The server uses it as it is.
+	//
+	// Set SessionTicketsDisabled on it for a server that takes mail from the
+	// internet. In TLS 1.3, crypto/tls sends a session ticket before the
+	// client finished the handshake. The mail servers of Microsoft can then
+	// close the connection and send the mail without encryption. See
+	// https://go.dev/issue/70232.
 	TLSConfig *tls.Config
 
 	// AllowInsecureAuth permits AUTH on connections that have not negotiated
