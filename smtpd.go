@@ -324,7 +324,8 @@ type Server struct {
 
 	// Limits
 	//
-	// A connection over MaxConnections gets a 421 reply, and the server
+	// MaxConnections counts the connections of every listener of the server
+	// together. A connection over it gets a 421 reply, and the server
 	// closes it. On a TLS listener, such a connection closes without a reply:
 	// the reply needs the TLS handshake first, and the handshake waits for
 	// the client.
@@ -516,8 +517,19 @@ type Server struct {
 	tracers            []func(ctx context.Context, peer Peer, line TraceLine)
 	quitters           []func(ctx context.Context, peer Peer) (context.Context, error)
 
-	mu         sync.Mutex
-	listener   net.Listener
+	mu sync.Mutex
+
+	// listener is the one of the last Serve call, for Addr.
+	listener net.Listener
+
+	// listeners holds the listener of each Serve call that runs. The keys are
+	// pointers, because a net.Listener can be of a type that is no map key.
+	listeners map[*net.Listener]struct{}
+
+	// connections counts the sessions of every listener that hold a place
+	// under MaxConnections.
+	connections int
+
 	active     map[*session]context.CancelFunc
 	wg         sync.WaitGroup
 	inShutdown atomic.Bool
@@ -743,13 +755,59 @@ func (srv *Server) trackSession(s *session, cancel context.CancelFunc) bool {
 	return true
 }
 
+// trackListener adds l to the listeners that Shutdown closes, unless the
+// server shuts down. It reports whether it did.
+func (srv *Server) trackListener(l *net.Listener) bool {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if srv.inShutdown.Load() {
+		return false
+	}
+	if srv.listeners == nil {
+		srv.listeners = make(map[*net.Listener]struct{})
+	}
+	srv.listeners[l] = struct{}{}
+	srv.listener = *l
+	return true
+}
+
+func (srv *Server) untrackListener(l *net.Listener) {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	delete(srv.listeners, l)
+}
+
+// takePlace takes a place under MaxConnections, and reports whether one was
+// free. The caller gives the place back with freePlace.
+func (srv *Server) takePlace() bool {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if srv.MaxConnections > 0 && srv.connections >= srv.MaxConnections {
+		return false
+	}
+	srv.connections++
+	return true
+}
+
+func (srv *Server) freePlace() {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	srv.connections--
+}
+
 func (srv *Server) untrackSession(s *session) {
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
 	delete(srv.active, s)
 }
 
+// configureDefaults checks the configuration and fills in the defaults. Each
+// Serve call runs it, so it holds mu. The first call that runs writes every
+// default, and a later one finds nothing to write.
 func (srv *Server) configureDefaults() error {
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+
 	// No message fits below a size of zero, and the drain of a DATA message
 	// has no limit to read to, so the rest of a message that the handler did
 	// not read would run as commands. Other limits take -1 for no limit, and
@@ -900,10 +958,16 @@ func acceptErrorPasses(err error) bool {
 // files, does not stop Serve. It goes to the log, and Serve accepts again
 // after a pause of 5ms that doubles up to one second. Serve returns every
 // other error from Accept.
+//
+// Call Serve once for each listener to serve more than one of them, each call
+// on a goroutine of its own. The calls share the configuration and
+// MaxConnections, and one call to Shutdown ends all of them. A call that
+// returns another error does not end the others.
 func (srv *Server) Serve(l net.Listener) error {
-	if srv.inShutdown.Load() {
+	if !srv.trackListener(&l) {
 		return ErrServerClosed
 	}
+	defer srv.untrackListener(&l)
 
 	// The listener closes also when the configuration is refused, so that
 	// ListenAndServe does not keep the port that it bound.
@@ -913,18 +977,9 @@ func (srv *Server) Serve(l net.Listener) error {
 		return err
 	}
 
-	srv.mu.Lock()
-	srv.listener = l
-	srv.mu.Unlock()
-
 	baseCtx, err := srv.baseContext(l)
 	if err != nil {
 		return err
-	}
-
-	var limiter chan struct{}
-	if srv.MaxConnections > 0 {
-		limiter = make(chan struct{}, srv.MaxConnections)
 	}
 
 	// pause is the wait before the next call to Accept, after a call that
@@ -989,23 +1044,18 @@ func (srv *Server) Serve(l net.Listener) error {
 			defer srv.wg.Done()
 			defer srv.untrackSession(s)
 			defer cancel()
-			if limiter != nil {
-				select {
-				case limiter <- struct{}{}:
-					s.serve(ctx)
-					<-limiter
-				default:
-					s.reject(ctx)
-				}
-			} else {
-				s.serve(ctx)
+			if !srv.takePlace() {
+				s.reject(ctx)
+				return
 			}
+			defer srv.freePlace()
+			s.serve(ctx)
 		}()
 	}
 }
 
-// Shutdown stops accepting new connections and waits for the live sessions to
-// end.
+// Shutdown closes the listener of every Serve call, and waits for the live
+// sessions to end.
 //
 // A session outside a mail transaction gets a 421 reply and ends at once. A
 // client that sent MAIL FROM can complete its message, and the session ends
@@ -1022,10 +1072,13 @@ func (srv *Server) Shutdown(ctx context.Context) error {
 	srv.inShutdown.Store(true)
 
 	srv.mu.Lock()
-	var lnerr error
-	if srv.listener != nil {
-		lnerr = srv.listener.Close()
+	var errs []error
+	for l := range srv.listeners {
+		errs = append(errs, (*l).Close())
 	}
+	lnerr := errors.Join(errs...)
+	// A second call to Shutdown has no listener left to close.
+	clear(srv.listeners)
 	for s := range srv.active {
 		s.stop()
 	}
@@ -1057,8 +1110,9 @@ func (srv *Server) Shutdown(ctx context.Context) error {
 	}
 }
 
-// Addr returns the listener's network address, or nil if Serve hasn't
-// been called yet.
+// Addr returns the network address of the listener that the last Serve call
+// got, or nil if Serve hasn't been called yet. A server with more than one
+// listener reads the address of each one from the listener itself.
 func (srv *Server) Addr() net.Addr {
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
