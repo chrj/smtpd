@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.12.1] - 2026-12-30
+
 ### Fixed
 
 - `Serve` closes its listener when `Shutdown` ran before the call. Before, it
@@ -1239,7 +1241,8 @@ walkthrough.
 - `Peer.Password` — the password is still passed to the `Authenticate` hook but
   is no longer stored on `Peer`.
 
-[Unreleased]: https://github.com/chrj/smtpd/compare/v2.12.0...main
+[Unreleased]: https://github.com/chrj/smtpd/compare/v2.12.1...main
+[2.12.1]: https://github.com/chrj/smtpd/releases/tag/v2.12.1
 [2.12.0]: https://github.com/chrj/smtpd/releases/tag/v2.12.0
 [2.11.0]: https://github.com/chrj/smtpd/releases/tag/v2.11.0
 [2.10.0]: https://github.com/chrj/smtpd/releases/tag/v2.10.0
