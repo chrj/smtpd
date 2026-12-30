@@ -68,6 +68,15 @@ type Peer struct {
 	TLS        *tls.ConnectionState
 }
 
+// IP gives the IP address of the client. ok is false for a client without
+// one, such as that of a unix socket.
+//
+// An IPv4 address always comes in its IPv4 form, also from a listener that
+// gives it as ::ffff:192.0.2.1. A netip.Prefix for IPv4 then matches it.
+func (p Peer) IP() (ip netip.Addr, ok bool) {
+	return connIP(p.Addr)
+}
+
 // Error is the SMTP protocol error returned by middleware phase hooks
 // (CheckConnection, CheckHelo, CheckSender, CheckRecipient,
 // CheckDataPreflight, Authenticate, Verify, Quit)

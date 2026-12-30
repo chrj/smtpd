@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Peer.IP`: the address of the client as a `netip.Addr`, with an IPv4 address
+  in its IPv4 form.
+- `smtpd.ContextWithLogAttrs`: a hook adds attributes to every later log line of
+  the session, those of the server included.
+- `smtpd.ErrorFromReply`: a relay passes the reply of the next server on to its
+  client.
 - The log line `tls handshake failed` has a `remedy` when a client closes a TLS
   1.3 handshake after `STARTTLS` and the server sends session tickets. It names
   `SessionTicketsDisabled`.

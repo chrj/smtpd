@@ -405,6 +405,9 @@ func (s *session) serve(ctx context.Context) {
 
 		// logLine counts down the lines of an AUTH exchange that it replaces,
 		// so it runs once for the log and the Trace hooks together.
+		//
+		// The line is no part of a phase yet, so the logger carries none.
+		logger = sessionValuesFrom(ctx).sessionLogger()
 		text := s.logLine(line)
 		logger.DebugContext(ctx, "received", slog.String("line", text))
 		s.server.trace(ctx, s.peer, TraceLine{FromClient: true, Text: text})
