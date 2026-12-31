@@ -37,8 +37,7 @@ func startInject(rec *smtptest.Recorder, tls bool, faults ...smtptest.Fault) *sm
 // replyCode returns the code of the SMTP reply in err, or 0 when err holds
 // none.
 func replyCode(err error) int {
-	var reply *textproto.Error
-	if errors.As(err, &reply) {
+	if reply, ok := errors.AsType[*textproto.Error](err); ok {
 		return reply.Code
 	}
 	return 0

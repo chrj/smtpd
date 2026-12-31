@@ -121,8 +121,7 @@ func TestPROXYHeaderMustComeFirst(t *testing.T) {
 		t.Fatalf("the Disconnect hook ran %d times, want 1", count)
 	}
 
-	var proxyErr smtpd.ProxyError
-	if !errors.As(lastErr, &proxyErr) {
+	if _, ok := errors.AsType[smtpd.ProxyError](lastErr); !ok {
 		t.Fatalf("the Disconnect hook read %v, want a ProxyError", lastErr)
 	}
 
